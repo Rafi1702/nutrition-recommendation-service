@@ -34,7 +34,7 @@ def scan_rows(base_path: string, selected_driver: int, loop_range: tuple[int, in
 def food_rows():
     '''
     //*[@id="showtkpi"]/tbody (Macro Nutrition on food detail)
-    //*[@id="showtkpi1"]/tbody (Nutrisi dukungan)
+    //*[@id="showtkpi1"]/tbody (Micro Nutrition)
     '''
     base_path = lambda index: f"//*[@id='showtkpi{index}']"
 
