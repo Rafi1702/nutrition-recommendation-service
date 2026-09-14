@@ -23,8 +23,7 @@ def open_browser(driver: WebDriver, action: Callable[[WebDriver], None]):
             raise Exception("Driver is not Available")
 
         driver.get("https://www.panganku.org/id-ID/cari_nutrisi")
-        print(f"Current URL: {driver.current_url}")
-
+    
         isLoaded = WebDriverWait(driver, MAXIMUM_WAITING_TIME).until(
             lambda d: d.execute_script("return document.readyState") == "complete"
         )
@@ -54,6 +53,8 @@ def get_food_details(driver: WebDriver, loop_range: tuple[int, int]):
             time.sleep(5)
             driver.back()
 
+        print(f"DRIVER released: {int(time.time() * 1000)}")
+
         
 
 def food_rows(driver:   WebDriver):
@@ -78,13 +79,14 @@ def food_rows(driver:   WebDriver):
         try:
             element = driver.find_element(By.XPATH, f"{base_path(0)}/tbody/tr[{i+1}]/td")
     
-            print(element.text)
+            # print(element.text)
         # print(f"this is from tkpi: index-{i}")
         except NoSuchElementException as e:
             pass
             
 
-def action(driver: WebDriver):
+def navigate_to_search_page(driver: WebDriver, loop_range: tuple[int,int]):
+    print(f"entering SEARCH: {int(time.time() * 1000)}")
     action_btn = driver.find_elements(By.XPATH, "/html/body/div/main/div/div/div/section/div[1]/h4/a[1]")
     action_btn[0].click()
 
@@ -96,18 +98,24 @@ def action(driver: WebDriver):
     entry_values = Select(filter_entry_btn)
     entry_values.select_by_visible_text("Semua")
 
-    get_food_details(driver, (0,2))
+    get_food_details(driver, loop_range)
+
 
 if __name__ == "__main__":
+
+    '''
+    TODO Create Worker Threads for concurrently run the action for each browser
+    '''
     try:
-        drivers = [webdriver.Chrome() for i in range(1)] 
-        open_browser(drivers[0], action)  
+        drivers = [webdriver.Chrome() for _ in range(2)]
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            executor.submit(open_browser, drivers[0], lambda d: navigate_to_search_page(d, (0, 2)))
+            executor.submit(open_browser, drivers[1], lambda d: navigate_to_search_page(d, (2, 4)))
     except Exception as e:
         print(f"errors when opening browsers {e}")
         # drivers[selected_driver].close()
         for driver in drivers:
             driver.close()
-
         sys.exit(1)
     
     sys.exit(1)
