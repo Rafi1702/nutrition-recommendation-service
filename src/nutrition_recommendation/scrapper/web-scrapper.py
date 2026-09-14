@@ -48,7 +48,7 @@ def get_food_details(driver: WebDriver, loop_range: tuple[int, int]):
             row = driver.find_element(By.XPATH, f"//table[@id='data']//tbody/tr[{i + 1}]")
             time.sleep(3)
             row.click()
-            food_rows(driver)
+            food_details(driver)
             time.sleep(5)
             driver.back()
 
@@ -56,7 +56,7 @@ def get_food_details(driver: WebDriver, loop_range: tuple[int, int]):
 
         
 
-def food_rows(driver:   WebDriver):
+def food_details(driver:   WebDriver):
     '''
     //*[@id="showtkpi"]/tbody (Macro Nutrition on food detail)
     //*[@id="showtkpi1"]/tbody (Micro Nutrition)
