@@ -2,20 +2,23 @@ from selenium import webdriver
 from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
-from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support.ui import WebDriverWait, Select
+from selenium.common.exceptions import NoSuchElementException
 from concurrent.futures import ThreadPoolExecutor
 import os
 import sys
+import time
 from collections.abc import Callable
 
 DRIVER_COUNT = 3
 MAXIMUM_WAITING_TIME = 15000
 
-def navigate():
+def find_element():
     raise NotImplementedError("")
 
+
+
 def open_browser(driver: WebDriver, action: Callable[[WebDriver], None]):
-    
         if(driver is None):
             raise Exception("Driver is not Available")
 
@@ -37,29 +40,33 @@ Parameters:
             [0] starting index
             [1] stop
 '''
-def scan_rows(base_path: string, selected_driver: int, loop_range: tuple[int, int]):
-        WebDriverWait(driver, MAXIMUM_WAITING_TIME).until(
+def get_food_details(driver: WebDriver, loop_range: tuple[int, int]):
+        rows = WebDriverWait(driver, MAXIMUM_WAITING_TIME).until(
                 EC.presence_of_all_elements_located((By.XPATH, "//table[@id='data']//tbody/tr"))   
             )
+        print(f'Suceeded load tables {len(rows)} datas found.')
 
         for i in range(*loop_range):
-            row = driver.find_elements(By.XPATH, f"//table[@id='data']//tbody/tr[{i + 1}]")
+            row = driver.find_element(By.XPATH, f"//table[@id='data']//tbody/tr[{i + 1}]")
+            time.sleep(3)
             row.click()
+            food_rows(driver)
+            time.sleep(5)
+            driver.back()
 
-        print(f'Berhasil memuat {len(rows)} baris data.')
+        
 
-def food_rows():
+def food_rows(driver:   WebDriver):
     '''
     //*[@id="showtkpi"]/tbody (Macro Nutrition on food detail)
     //*[@id="showtkpi1"]/tbody (Micro Nutrition)
     '''
-    base_path = lambda index: f"//*[@id='showtkpi{index}']"
+    base_path = lambda index: f"//*[@id='showtkpi{"" if index == 0 else index}']"
 
     tkpis = {}
     for i in range (2):
-        item = "" if (i == 0) else i
         tkpis[i] = len(WebDriverWait(driver, MAXIMUM_WAITING_TIME).until(
-            EC.presence_of_all_elements_located((By.XPATH, f"{base_path(index=item)}//tr"))   
+            EC.presence_of_all_elements_located((By.XPATH, f"{base_path(index=i)}//tr"))   
         ))
     
     tkpi_rows_length, tkpi1_rows_length =  tkpis[0], tkpis[1]
@@ -68,10 +75,28 @@ def food_rows():
         '''
         TODO: get element 
         '''
+        try:
+            element = driver.find_element(By.XPATH, f"{base_path(0)}/tbody/tr[{i+1}]/td")
+    
+            print(element.text)
+        # print(f"this is from tkpi: index-{i}")
+        except NoSuchElementException as e:
+            pass
+            
 
 def action(driver: WebDriver):
     action_btn = driver.find_elements(By.XPATH, "/html/body/div/main/div/div/div/section/div[1]/h4/a[1]")
     action_btn[0].click()
+
+    filter_entry_btn = WebDriverWait(driver, MAXIMUM_WAITING_TIME).until(
+                EC.presence_of_element_located((By.XPATH, "//*[@id='data_length']/label/select"))   
+    )
+    filter_entry_btn.click()
+
+    entry_values = Select(filter_entry_btn)
+    entry_values.select_by_visible_text("Semua")
+
+    get_food_details(driver, (0,2))
 
 if __name__ == "__main__":
     try:
@@ -84,6 +109,8 @@ if __name__ == "__main__":
             driver.close()
 
         sys.exit(1)
+    
+    sys.exit(1)
     
 
     
