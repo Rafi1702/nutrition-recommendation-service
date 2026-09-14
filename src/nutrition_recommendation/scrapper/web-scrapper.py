@@ -17,7 +17,6 @@ def find_element():
     raise NotImplementedError("")
 
 
-
 def open_browser(driver: WebDriver, action: Callable[[WebDriver], None]):
         if(driver is None):
             raise Exception("Driver is not Available")
@@ -77,10 +76,13 @@ def food_rows(driver:   WebDriver):
         TODO: get element 
         '''
         try:
-            element = driver.find_element(By.XPATH, f"{base_path(0)}/tbody/tr[{i+1}]/td")
-    
-            # print(element.text)
-        # print(f"this is from tkpi: index-{i}")
+            element = driver.find_element(By.XPATH, f"{base_path(0)}/tbody/tr[{i+1}]/td[2]")
+
+            #Take value from td and sanitized it
+            macro_value, unit_macro = element.text.split()[1], element.text.split()[2]
+            
+            #TODO Inserting to Table 
+            
         except NoSuchElementException as e:
             pass
             
@@ -107,10 +109,10 @@ if __name__ == "__main__":
     TODO Create Worker Threads for concurrently run the action for each browser
     '''
     try:
-        drivers = [webdriver.Chrome() for _ in range(2)]
+        drivers = [webdriver.Chrome() for _ in range(1)]
         with ThreadPoolExecutor(max_workers=3) as executor:
             executor.submit(open_browser, drivers[0], lambda d: navigate_to_search_page(d, (0, 2)))
-            executor.submit(open_browser, drivers[1], lambda d: navigate_to_search_page(d, (2, 4)))
+            # executor.submit(open_browser, drivers[1], lambda d: navigate_to_search_page(d, (2, 4)))
     except Exception as e:
         print(f"errors when opening browsers {e}")
         # drivers[selected_driver].close()
