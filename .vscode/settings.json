@@ -1,0 +1,10 @@
+{
+  "python.analysis.extraPaths": [
+    "${workspaceFolder}/src",
+    "${workspaceFolder}/src/nutrition_recommendation"
+  ],
+  "python.analysis.autoSearchPaths": true,
+  "python.analysis.autoImportCompletions": true,
+  "python.analysis.userFileIndexingLimit": -1,
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python"
+}

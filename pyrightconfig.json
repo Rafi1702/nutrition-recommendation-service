@@ -1,0 +1,16 @@
+{
+  "include": [
+    "src"
+  ],
+  "extraPaths": [
+    "src",
+    "src/nutrition_recommendation"
+  ],
+  "executionEnvironments": [
+    {
+      "root": "src"
+    }
+  ],
+  "venvPath": ".",
+  "venv": ".venv"
+}
