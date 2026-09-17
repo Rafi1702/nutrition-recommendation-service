@@ -1,9 +1,6 @@
 from nutrition_recommendation.storage.db import SessionLocal, engine, Base
 from nutrition_recommendation.storage.models.food import FoodGroupEntity, FoodTypeEntity  # Sesuaikan nama model FoodType Anda
 
-def init_db():
-  Base.metadata.create_all(bind=engine)
-
 def run_seeding_master():
   db = SessionLocal()
   try:
@@ -59,7 +56,6 @@ def run_seeding_master():
 
 if __name__ == "__main__":
   try:
-    init_db()
     run_seeding_master()
   except Exception as e:
     print(f"[Error]: {e}")
