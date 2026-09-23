@@ -2,6 +2,15 @@ from nutrition_recommendation.storage.db import Base
 from sqlalchemy import ForeignKey, Integer, String, Float
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+
+'''
+
+---One to Many--- A Parent can have two or more children.
+---Many to one--- Those 3 children can have a single Parent
+
+Both are similar. This can be used according to the need. If you want to find children for a particular parent, then you can go with One-To-Many. Or else, want to find parents for twins, you may go with Many-To-One.
+https://stackoverflow.com/questions/4601703/difference-between-one-to-many-and-many-to-one-relationship
+'''
 class FoodGroupEntity(Base):
   __tablename__ = "groups"
   id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -10,13 +19,19 @@ class FoodGroupEntity(Base):
       back_populates="group", cascade="all, delete-orphan"
   )
 
+  def __repr__(self): 
+      return f"<FoodGroupEntity(id={self.id}, name={self.name})>"
+
 class FoodTypeEntity(Base):
   __tablename__ = "types"
   id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
   name: Mapped[int] = mapped_column(String(100), nullable=False)
   foods: Mapped[list["FoodEntity"]] = relationship(
         back_populates="type", cascade="all, delete-orphan"
-    )
+  )
+
+  def __repr__(self):
+      return f"<FoodTypeEntity(id={self.id}, name={self.name})>"
 
 class FoodEntity(Base):
   __tablename__ = "foods"
@@ -35,3 +50,6 @@ class FoodEntity(Base):
         Integer, ForeignKey("types.id"), nullable=False
   )
   type: Mapped["FoodTypeEntity"] = relationship(back_populates="foods")
+
+  def __repr__(self):
+      return f"<FoodEntity(id={self.id}, name={self.name}, carbs={self.carbs}, protein={self.protein}, fat={self.fat}, total_calories={self.total_calories}, water={self.water}, group_id={self.group_id}, type_id={self.type_id})>"

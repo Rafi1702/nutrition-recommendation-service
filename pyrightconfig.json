@@ -8,7 +8,13 @@
   ],
   "executionEnvironments": [
     {
-      "root": "src"
+    "root": "src",
+    "extraPaths": [
+        "./src"
+    ]
+    "extraPaths": [
+        "./src/nutrition_recommendation/storage"
+    ]
     }
   ],
   "venvPath": ".",
