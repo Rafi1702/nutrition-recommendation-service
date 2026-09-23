@@ -1,7 +1,8 @@
-from sqlalchemy import Column, ForeignKey, Integer, String
 import enum
 
-from storage.db import Base
+from sqlalchemy import Column, ForeignKey, Integer, String
+
+from nutrition_recommendation.storage.db import Base
 
 class GenderEnum(enum.Enum):
     MALE = "male"
