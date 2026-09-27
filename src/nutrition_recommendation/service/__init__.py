@@ -1,9 +1,19 @@
 from fastapi import FastAPI
-from nutrition_recommendation.service.routes import auth
-
+from nutrition_recommendation.service.routes import auth, consume, foods
 
 app = FastAPI(title="Nutrition Recommendation API", version="0.1.0")
 app.include_router(auth.router, prefix="/auth", tags=["Auth"])
+app.include_router(foods.router, prefix="/foods", tags=["Foods"])
+app.include_router(consume.router, prefix="/consume", tags=["Consume"])
+
+
+def main() -> None:
+    import uvicorn
+
+    uvicorn.run("nutrition_recommendation.service:app", host="0.0.0.0", port=8000, reload=True)
+
+
+__all__ = ["app", "main"]
 
 # import numpy as np
 # import pandas as pd

@@ -64,7 +64,7 @@ def insert_food_safely(name: str, carbs: float, protein: float, fat: float, wate
 
 
 def open_browser(driver: WebDriver, action: Callable[[WebDriver], None]):
-        driver.get("https://www.panganku.org/id-ID/cari_nutrisi")
+        driver.get("")
     
         isLoaded = WebDriverWait(driver, MAXIMUM_WAITING_TIME).until(
             lambda d: d.execute_script("return document.readyState") == "complete"

@@ -53,3 +53,16 @@ class FoodEntity(Base):
 
   def __repr__(self):
       return f"<FoodEntity(id={self.id}, name={self.name}, carbs={self.carbs}, protein={self.protein}, fat={self.fat}, total_calories={self.total_calories}, water={self.water}, group_id={self.group_id}, type_id={self.type_id})>"
+
+  def to_dict(self):
+      return {
+          "id": self.id,
+          "name": self.name,
+          "carbs": self.carbs,
+          "protein": self.protein,
+          "fat": self.fat,
+          "total_calories": self.total_calories,
+          "water": self.water,
+          "group_id": self.group_id,
+          "type_id": self.type_id
+      }

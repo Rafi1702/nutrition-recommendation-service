@@ -1,3 +1,7 @@
-from . import auth
+from . import auth, consume, foods
 
-__all__ = ["auth"]
+__all__ = [
+    "auth",
+    "consume",
+    "foods",
+]

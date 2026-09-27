@@ -5,13 +5,13 @@ import jwt
 from fastapi import APIRouter, HTTPException, status
 from passlib.context import CryptContext
 
-from nutrition_recommendation.service.dto.account import AccountRequestDto
-from nutrition_recommendation.storage.db import SessionLocal
-from nutrition_recommendation.storage.models.account import AccountEntity
+from nutrition_recommendation.service.dto import AccountRequestDto
+from nutrition_recommendation.storage.db import SessionLocal, engine
+from nutrition_recommendation.storage.models import AccountEntity
 
 router = APIRouter()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "nutrition-secret-key")
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "dev-secret-key")
 JWT_ALGORITHM = "HS256"
 JWT_ACCESS_TOKEN_EXPIRE_MINUTES = 60
 

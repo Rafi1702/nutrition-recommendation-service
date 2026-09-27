@@ -4,7 +4,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 # Contoh menggunakan SQLite lokal
-SQLALCHEMY_DATABASE_URL = "sqlite:///./app.db"
+SQLALCHEMY_DATABASE_URL = "sqlite:////Users/mbp/Desktop/OtherProjects/backend/nutrition-recommendation/app.db"
 
 # Untuk PostgreSQL, formatnya:
 # SQLALCHEMY_DATABASE_URL = "postgresql://username:password@localhost/dbname"
