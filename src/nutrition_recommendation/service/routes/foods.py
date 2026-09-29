@@ -1,24 +1,29 @@
-from fastapi import APIRouter, HTTPException, status
-from nutrition_recommendation.storage.models import FoodEntity
-from nutrition_recommendation.storage.db import SessionLocal
+from fastapi import APIRouter, Query
 
-router = APIRouter()    
+from nutrition_recommendation.service.utils import async_error_handler
+from nutrition_recommendation.storage.db import SessionLocal
+from nutrition_recommendation.storage.models import FoodEntity
+
+router = APIRouter()
+
 
 @router.get("/")
-async def get_foods():
+@async_error_handler
+async def get_foods(
+    cursor: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=20, gt=0, le=100),
+):
     with SessionLocal() as session:
-        try:
-            foods = session.query(FoodEntity).all()
-            if not foods:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="No foods found",
-                )
-            return [food.to_dict() for food in foods]   
-        except Exception as e:
-            print(f"Error fetching foods: {str(e)}")  # Log the error for debugging
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"An error occurred while fetching foods: {str(e)}",
-            )
+        query = session.query(FoodEntity).order_by(FoodEntity.id)
+        if cursor is not None:
+            query = query.filter(FoodEntity.id > cursor)
+
+        foods = query.limit(limit + 1).all()
+        has_more = len(foods) > limit
+        page = foods[:limit]
+        return {
+            "items": [food.to_dict() for food in page],
+            "next_cursor": page[-1].id if has_more and page else None,
+            "has_more": has_more,
+        }
 

@@ -13,7 +13,6 @@ from nutrition_recommendation.storage.models.account import AccountEntity
 def auth_db_session(monkeypatch):
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    monkeypatch.setattr(auth_module, "engine", engine)
     monkeypatch.setattr(auth_module, "SessionLocal", sessionmaker(bind=engine, autoflush=False, autocommit=False))
     yield
 
@@ -43,3 +42,15 @@ async def test_signin_verifies_password_and_returns_token(auth_db_session):
 
     with pytest.raises(HTTPException, match="Invalid username or password"):
         await auth_module.signIn(AccountRequestDto(username="bob", password="wrong-password"))
+
+
+@pytest.mark.asyncio
+async def test_signup_rejects_duplicate_username(auth_db_session):
+    account = AccountRequestDto(username="alice", password="very-secret")
+    await auth_module.signUp(account)
+
+    with pytest.raises(HTTPException) as error:
+        await auth_module.signUp(account)
+
+    assert error.value.status_code == 400
+    assert error.value.detail == "Username already registered"
