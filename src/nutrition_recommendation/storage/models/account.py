@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Column, Integer, String
-from sqlalchemy.orm import Mapped, relationship
+from sqlalchemy import Integer, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from nutrition_recommendation.storage.db import Base
 
@@ -14,9 +14,9 @@ if TYPE_CHECKING:
 class AccountEntity(Base):
     __tablename__ = "account"
 
-    id = Column(Integer, primary_key=True, index=True)
-    username = Column(String, unique=True, index=True)
-    password = Column(String)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    username: Mapped[str | None] = mapped_column(String, unique=True, index=True)
+    password: Mapped[str | None] = mapped_column(String)
     child: Mapped[list["UserProfileEntity"]] = relationship(
         "UserProfileEntity",
         back_populates="account",

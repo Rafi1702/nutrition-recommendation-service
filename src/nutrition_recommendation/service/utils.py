@@ -1,4 +1,5 @@
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from functools import wraps
 from typing import ParamSpec, TypeVar
 
@@ -24,3 +25,19 @@ def async_error_handler(
             ) from exc
 
     return wrapper
+
+
+@dataclass
+class ErrorResponse[R]:
+    detail: R
+    message: str
+    code: str
+
+    def to_dict(self) -> dict[str, R]:
+        return {
+            "error": {
+                "code": self.code,
+                "message": self.message,
+                "details": self.detail,
+            }
+        }       

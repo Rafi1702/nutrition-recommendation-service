@@ -3,6 +3,7 @@
     "${workspaceFolder}/src",
     "${workspaceFolder}/src/nutrition_recommendation"
   ],
+  "editor.defaultFormatter": "ms-python.black-formatter", 
   "python.analysis.autoSearchPaths": true,
   "python.analysis.autoImportCompletions": true,
   "python.analysis.userFileIndexingLimit": -1,

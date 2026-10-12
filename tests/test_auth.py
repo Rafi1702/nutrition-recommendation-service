@@ -14,6 +14,11 @@ def auth_db_session(monkeypatch):
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
     monkeypatch.setattr(auth_module, "SessionLocal", sessionmaker(bind=engine, autoflush=False, autocommit=False))
+    monkeypatch.setitem(
+        auth_module.token["access_token"],
+        "value",
+        "test-access-secret-that-is-at-least-32-bytes",
+    )
     yield
 
 
@@ -42,6 +47,13 @@ async def test_signin_verifies_password_and_returns_token(auth_db_session):
 
     with pytest.raises(HTTPException, match="Invalid username or password"):
         await auth_module.signIn(AccountRequestDto(username="bob", password="wrong-password"))
+
+
+def test_token_endpoint_is_registered():
+    assert any(
+        route.path == "/token" and "POST" in route.methods
+        for route in auth_module.router.routes
+    )
 
 
 @pytest.mark.asyncio

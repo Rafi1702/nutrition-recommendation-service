@@ -12,12 +12,23 @@ from nutrition_recommendation.storage.models import AccountEntity
 
 router = APIRouter()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "dev-secret-key-change-me-please-32")
-JWT_ALGORITHM = "HS256"
-JWT_ACCESS_TOKEN_EXPIRE_MINUTES = 60
+
+token = {
+    "refresh_token": {
+        "value": os.getenv("REFRESH_TOKEN"),
+        "expires_at": datetime.now(timezone.utc) + timedelta(days=7),
+        "algorithm": "HS256",
+    },
+    "access_token": {
+        "value": os.getenv("ACCESS_TOKEN"),
+        "expires_at": datetime.now(timezone.utc) + timedelta(minutes=60),
+        "algorithm": "HS256",
+    }
+}
 
 
-@router.post("/signup")
+
+@router.post("/sign_up")
 @async_error_handler
 async def signUp(account: AccountRequestDto):
     with SessionLocal() as session:
@@ -46,7 +57,7 @@ async def signUp(account: AccountRequestDto):
         }
 
 
-@router.post("/signin")
+@router.post("/sign_in")
 @async_error_handler
 async def signIn(account: AccountRequestDto):
     with SessionLocal() as session:
@@ -62,20 +73,28 @@ async def signIn(account: AccountRequestDto):
                 detail="Invalid username or password",
             )
 
-        expires_at = datetime.now(timezone.utc) + timedelta(
-            minutes=JWT_ACCESS_TOKEN_EXPIRE_MINUTES
-        )
+        access_token_config = token["access_token"]
+        if not access_token_config["value"]:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Access token signing key is not configured",
+            )
+
         payload = {
             "sub": str(db_account.id),
             "username": db_account.username,
-            "exp": expires_at,
+            "exp": access_token_config["expires_at"],
         }
-        access_token = jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+        encoded_access_token = jwt.encode(
+            payload,
+            access_token_config["value"],
+            algorithm=access_token_config["algorithm"],
+        )
 
         return {
-            "access_token": access_token,
+            "access_token": encoded_access_token,
             "token_type": "bearer",
-            "expires_at": expires_at.isoformat(),
+            "expires_at": access_token_config["expires_at"].isoformat(),
         }
 
     
