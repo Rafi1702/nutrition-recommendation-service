@@ -1,4 +1,6 @@
-from fastapi import APIRouter
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, HTTPException
 
 from nutrition_recommendation.service.dto.consume import (
     ConsumeFilterRequestDto,
@@ -11,12 +13,43 @@ from nutrition_recommendation.storage.models import ConsumeEntity
 router = APIRouter()
 
 
+def _parse_utc_time(value: str, *, require_timezone: bool = True) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail="eat_time must be a valid ISO 8601 timestamp",
+        ) from error
+
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        if require_timezone:
+            raise HTTPException(status_code=422, detail="eat_time must include a UTC timezone")
+        parsed = parsed.replace(tzinfo=timezone.utc)
+
+    return parsed.astimezone(timezone.utc)
+
+
+def _format_utc_time(value: datetime) -> str:
+    return value.isoformat().replace("+00:00", "Z")
+
+
+def _meal_type(value: datetime) -> str:
+    if value.hour < 12:
+        return "breakfast"
+    if value.hour < 17:
+        return "lunch"
+    return "dinner"
+
+
 def _to_dict(consume: ConsumeEntity) -> dict[str, int | str]:
+    eat_time = _parse_utc_time(consume.eat_time, require_timezone=False)
     return {
         "id": consume.id,
         "user_id": consume.user_id,
         "food_id": consume.food_id,
-        "eat_time": consume.eat_time,
+        "eat_time": _format_utc_time(eat_time),
+        "meal_type": _meal_type(eat_time),
     }
 
 
@@ -31,24 +64,31 @@ async def get_consume_logs():
 @router.post("/filter")
 @async_error_handler
 async def filter_consume_logs(request: ConsumeFilterRequestDto):
+    filter_time = _parse_utc_time(request.eat_time)
+    filter_meal = _meal_type(filter_time)
     with SessionLocal() as session:
         consumes = (
             session.query(ConsumeEntity)
-            .filter(ConsumeEntity.eat_time == request.eat_time)
             .order_by(ConsumeEntity.id)
             .all()
         )
-        return [_to_dict(consume) for consume in consumes]
+        filtered_consumes = []
+        for consume in consumes:
+            consume_time = _parse_utc_time(consume.eat_time, require_timezone=False)
+            if consume_time.date() == filter_time.date() and _meal_type(consume_time) == filter_meal:
+                filtered_consumes.append(consume)
+        return [_to_dict(consume) for consume in filtered_consumes]
 
 
 @router.post("/")
 @async_error_handler
 async def consume_foods(request: ConsumeRequestDto):
+    eat_time = _format_utc_time(_parse_utc_time(request.eat_time))
     with SessionLocal() as session:
         consume = ConsumeEntity(
             user_id=request.user_id,
             food_id=request.food_id,
-            eat_time=request.eat_time,
+            eat_time=eat_time,
         )
         session.add(consume)
         session.commit()

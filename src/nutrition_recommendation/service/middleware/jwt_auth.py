@@ -14,6 +14,8 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
 
         authorization = request.headers.get("Authorization", "")
         scheme, _, access_token = authorization.partition(" ")
+
+        print(f"Authorization header: {authorization}")
         if scheme.lower() != "bearer" or not access_token:
             return JSONResponse(
                 status_code=401,

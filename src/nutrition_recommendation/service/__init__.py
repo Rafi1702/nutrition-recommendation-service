@@ -1,10 +1,13 @@
 from fastapi import FastAPI
-from nutrition_recommendation.service.routes import auth, consume, foods
+from nutrition_recommendation.service.middleware.jwt_auth import JWTAuthMiddleware
+from nutrition_recommendation.service.routes import auth, consume, foods, profile
 
 app = FastAPI(title="Nutrition Recommendation API", version="0.1.0")
+app.add_middleware(JWTAuthMiddleware)
 app.include_router(auth.router, prefix="/auth", tags=["Auth"])
 app.include_router(foods.router, prefix="/foods", tags=["Foods"])
 app.include_router(consume.router, prefix="/consume", tags=["Consume"])
+app.include_router(profile.router, prefix="/user", tags=["Profile"])
 
 
 def main() -> None:
