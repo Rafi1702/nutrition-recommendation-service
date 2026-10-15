@@ -13,7 +13,7 @@ from nutrition_recommendation.storage.models import ConsumeEntity
 router = APIRouter()
 
 
-def _parse_utc_time(value: str, *, require_timezone: bool = True) -> datetime:
+def _parse_utc_time(value: str, require_timezone: bool = True) -> datetime:
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as error:

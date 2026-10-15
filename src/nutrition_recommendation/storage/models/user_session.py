@@ -16,10 +16,8 @@ class UserSessionEntity(Base):
     __tablename__ = "user_sessions"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("accounts.id"), nullable=False)
-    access_token: Mapped[str] = mapped_column(String, nullable=False)
-    refresh_token: Mapped[str] = mapped_column(String, nullable=False)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("account.id"), nullable=False)
+    refresh_token_hash: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     created_at: Mapped[datetime | None] = mapped_column(DateTime, default=datetime.utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-
     user: Mapped["AccountEntity"] = relationship("AccountEntity", back_populates="sessions")

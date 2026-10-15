@@ -8,7 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from nutrition_recommendation.storage.db import Base
 
 if TYPE_CHECKING:
-    from nutrition_recommendation.storage.models import UserProfileEntity
+    from nutrition_recommendation.storage.models import UserProfileEntity, UserSessionEntity
 
 
 class AccountEntity(Base):
@@ -20,6 +20,11 @@ class AccountEntity(Base):
     child: Mapped[list["UserProfileEntity"]] = relationship(
         "UserProfileEntity",
         back_populates="account",
+        cascade="all, delete-orphan",
+    )
+    sessions: Mapped[list["UserSessionEntity"]] = relationship(
+        "UserSessionEntity",
+        back_populates="user",
         cascade="all, delete-orphan",
     )
 

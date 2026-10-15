@@ -1,4 +1,6 @@
+import hashlib
 import os
+import secrets
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -8,7 +10,7 @@ from passlib.context import CryptContext
 from nutrition_recommendation.service.dto import AccountRequestDto
 from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import SessionLocal
-from nutrition_recommendation.storage.models import AccountEntity
+from nutrition_recommendation.storage.models import AccountEntity, UserSessionEntity
 
 router = APIRouter()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -16,15 +18,52 @@ pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 token = {
     "refresh_token": {
         "value": os.getenv("REFRESH_TOKEN"),
-        "expires_at": datetime.now(timezone.utc) + timedelta(days=7),
+        "expires_in": timedelta(days=7),
         "algorithm": "HS256",
     },
     "access_token": {
         "value": os.getenv("ACCESS_TOKEN"),
-        "expires_at": datetime.now(timezone.utc) + timedelta(minutes=60),
+        "expires_in": timedelta(minutes=60),
         "algorithm": "HS256",
     }
 }
+
+
+def _create_token(account_id: int, username: str, token_type: str) -> tuple[str, datetime]:
+    config = token[token_type]
+    expires_at = datetime.now(timezone.utc) + config["expires_in"]
+    payload = {
+        "sub": str(account_id),
+        "username": username,
+        "token_type": token_type,
+        "jti": secrets.token_urlsafe(16),
+        "exp": expires_at,
+    }
+    encoded_token = jwt.encode(
+        payload,
+        config["value"],
+        algorithm=config["algorithm"],
+    )
+    return encoded_token, expires_at
+
+
+def _token_fingerprint(refresh_token: str) -> str:
+    return hashlib.sha256(refresh_token.encode("utf-8")).hexdigest()
+
+
+def _store_refresh_token(
+    session,
+    account_id: int,
+    refresh_token: str,
+    expires_at: datetime,
+) -> None:
+    session.add(
+        UserSessionEntity(
+            user_id=account_id,
+            refresh_token_hash=_token_fingerprint(refresh_token),
+            expires_at=expires_at.replace(tzinfo=None),
+        )
+    )
 
 
 
@@ -56,6 +95,96 @@ async def signUp(account: AccountRequestDto):
             "user": {"id": db_account.id, "username": db_account.username},
         }
 
+@router.post("/refresh_token")
+@async_error_handler
+async def refresh_access_token(refresh_token: str):
+    try:
+        refresh_config = token["refresh_token"]
+        if not refresh_config["value"]:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Refresh token signing key is not configured",
+            )
+
+        payload = jwt.decode(
+            refresh_token,
+            refresh_config["value"],
+            algorithms=[refresh_config["algorithm"]],
+        )
+        account_id = payload.get("sub")
+        username = payload.get("username")
+
+        if payload.get("token_type") != "refresh_token" or not account_id or not username:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid refresh token",
+            )
+
+        access_token_config = token["access_token"]
+        if not access_token_config["value"]:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Access token signing key is not configured",
+            )
+
+        try:
+            account_id = int(account_id)
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid refresh token",
+            )
+
+        with SessionLocal() as session:
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            deleted_count = (
+                session.query(UserSessionEntity)
+                .filter(
+                    UserSessionEntity.user_id == account_id,
+                    UserSessionEntity.refresh_token_hash
+                    == _token_fingerprint(refresh_token),
+                    UserSessionEntity.expires_at > now,
+                )
+                .delete(synchronize_session=False)
+            )
+            if deleted_count != 1:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid or revoked refresh token",
+                )
+
+            encoded_access_token, access_expires_at = _create_token(
+                account_id, username, "access_token"
+            )
+            encoded_refresh_token, refresh_expires_at = _create_token(
+                account_id, username, "refresh_token"
+            )
+            _store_refresh_token(
+                session,
+                account_id,
+                encoded_refresh_token,
+                refresh_expires_at,
+            )
+            session.commit()
+
+        return {
+            "access_token": encoded_access_token,
+            "token_type": "bearer",
+            "expires_at": access_expires_at.isoformat(),
+            "refresh_token": encoded_refresh_token,
+            "refresh_expires_at": refresh_expires_at.isoformat(),
+        }
+
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token has expired",
+        )
+    except jwt.InvalidTokenError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token",
+        )
 
 @router.post("/sign_in")
 @async_error_handler
@@ -80,21 +209,33 @@ async def signIn(account: AccountRequestDto):
                 detail="Access token signing key is not configured",
             )
 
-        payload = {
-            "sub": str(db_account.id),
-            "username": db_account.username,
-            "exp": access_token_config["expires_at"],
-        }
-        encoded_access_token = jwt.encode(
-            payload,
-            access_token_config["value"],
-            algorithm=access_token_config["algorithm"],
+        refresh_token_config = token["refresh_token"]
+        if not refresh_token_config["value"]:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Refresh token signing key is not configured",
+            )
+
+        encoded_access_token, access_expires_at = _create_token(
+            db_account.id, db_account.username, "access_token"
         )
+        encoded_refresh_token, refresh_expires_at = _create_token(
+            db_account.id, db_account.username, "refresh_token"
+        )
+        _store_refresh_token(
+            session,
+            db_account.id,
+            encoded_refresh_token,
+            refresh_expires_at,
+        )
+        session.commit()
 
         return {
             "access_token": encoded_access_token,
             "token_type": "bearer",
-            "expires_at": access_token_config["expires_at"].isoformat(),
+            "expires_at": access_expires_at.isoformat(),
+            "refresh_token": encoded_refresh_token,
+            "refresh_expires_at": refresh_expires_at.isoformat(),
         }
 
     
