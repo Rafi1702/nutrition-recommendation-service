@@ -1,5 +1,15 @@
+from datetime import date
+
 from nutrition_recommendation.storage.db import SessionLocal, engine, Base
 from nutrition_recommendation.storage.models.food import FoodGroupEntity, FoodTypeEntity  # Sesuaikan nama model FoodType Anda
+from nutrition_recommendation.storage.models.account import AccountEntity
+from nutrition_recommendation.storage.models.consume import ConsumeEntity
+from nutrition_recommendation.storage.models.food import FoodEntity
+from nutrition_recommendation.storage.models.user import UserProfileEntity
+
+CONSUME_MEAL_TIMES = ("08:00:00", "12:00:00", "18:00:00")
+CONSUMES_PER_MEAL = 10
+TEST_CONSUME_COUNT = len(CONSUME_MEAL_TIMES) * CONSUMES_PER_MEAL
 
 def run_seeding_master():
   db = SessionLocal()
@@ -54,9 +64,75 @@ def run_seeding_master():
     db.close()
 
 
+def run_seeding_test_consumes():
+  db = SessionLocal()
+  try:
+    account = db.query(AccountEntity).filter_by(username="tes1").one_or_none()
+    if account is None:
+      raise ValueError("Account 'tes1' was not found")
+
+    profile = (
+        db.query(UserProfileEntity)
+        .filter_by(account_id=account.id)
+        .one_or_none()
+    )
+    if profile is None:
+      profile = UserProfileEntity(
+          age=30,
+          gender="male",
+          weight=70,
+          account_id=account.id,
+      )
+      db.add(profile)
+      db.flush()
+
+    foods = (
+        db.query(FoodEntity)
+        .order_by(FoodEntity.id)
+        .limit(TEST_CONSUME_COUNT)
+        .all()
+    )
+    if len(foods) < TEST_CONSUME_COUNT:
+      raise ValueError(
+          f"At least {TEST_CONSUME_COUNT} foods are required to seed tes1 consumes"
+      )
+
+    existing_count = (
+        db.query(ConsumeEntity)
+        .filter_by(user_id=profile.id)
+        .count()
+    )
+    if existing_count == TEST_CONSUME_COUNT:
+      print(f"Consume data already has {TEST_CONSUME_COUNT} rows for tes1, skipped.")
+      return 0
+
+    db.query(ConsumeEntity).filter_by(user_id=profile.id).delete(
+        synchronize_session=False
+    )
+    seed_date = date.today().isoformat()
+    consumes = [
+        ConsumeEntity(
+            user_id=profile.id,
+            food_id=food.id,
+            eat_time=f"{seed_date}T{CONSUME_MEAL_TIMES[index % len(CONSUME_MEAL_TIMES)]}Z",
+        )
+        for index, food in enumerate(foods)
+    ]
+    db.add_all(consumes)
+    db.commit()
+    print(f"Set {len(consumes)} consume rows for tes1 (10 per meal time).")
+    return len(consumes)
+  except Exception:
+    db.rollback()
+    raise
+  finally:
+    db.close()
+
+
 if __name__ == "__main__":
   try:
     run_seeding_master()
+    run_seeding_test_consumes()
   except Exception as e:
     print(f"[Error]: {e}")
   

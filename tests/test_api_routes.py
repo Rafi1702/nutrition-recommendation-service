@@ -10,7 +10,9 @@ from nutrition_recommendation.service.dto.consume import (
 from nutrition_recommendation.service.routes import consume, foods
 from nutrition_recommendation.service import utils
 from nutrition_recommendation.storage.db import Base
-from nutrition_recommendation.storage.models import ConsumeEntity, FoodEntity
+from nutrition_recommendation.storage.models import AccountEntity, ConsumeEntity, FoodEntity
+from nutrition_recommendation.storage.models.user import UserProfileEntity
+from nutrition_recommendation.storage.seeders import seeds
 
 
 @pytest.fixture
@@ -94,6 +96,57 @@ async def test_consume_endpoints_reject_timezone_naive_timestamps(api_db_session
 
     assert create_error.value.status_code == 422
     assert filter_error.value.status_code == 422
+
+
+def test_consume_seeder_keeps_ten_foods_per_meal_time(monkeypatch):
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    session_local = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    monkeypatch.setattr(seeds, "SessionLocal", session_local)
+
+    with session_local() as session:
+        session.add(AccountEntity(username="tes1", password="test"))
+        session.add_all(
+            FoodEntity(
+                name=f"Food {food_id}",
+                carbs=1,
+                protein=2,
+                fat=3,
+                total_calories=4,
+                water=5,
+                group_id=1,
+                type_id=1,
+            )
+            for food_id in range(1, 31)
+        )
+        session.commit()
+
+    assert seeds.run_seeding_test_consumes() == 30
+
+    with session_local() as session:
+        profile = session.query(UserProfileEntity).one()
+        session.add(
+            ConsumeEntity(
+                user_id=profile.id,
+                food_id=1,
+                eat_time="2026-10-18T08:00:00Z",
+            )
+        )
+        session.commit()
+
+    assert seeds.run_seeding_test_consumes() == 30
+    assert seeds.run_seeding_test_consumes() == 0
+
+    with session_local() as session:
+        profile = session.query(UserProfileEntity).one()
+        consumes = session.query(ConsumeEntity).order_by(ConsumeEntity.food_id).all()
+        assert (profile.age, profile.gender, profile.weight) == (30, "male", 70)
+        assert len(consumes) == 30
+        assert [consume.food_id for consume in consumes] == list(range(1, 31))
+        assert {
+            eat_time: sum(consume.eat_time[11:19] == eat_time for consume in consumes)
+            for eat_time in seeds.CONSUME_MEAL_TIMES
+        } == {"08:00:00": 10, "12:00:00": 10, "18:00:00": 10}
 
 
 @pytest.mark.asyncio

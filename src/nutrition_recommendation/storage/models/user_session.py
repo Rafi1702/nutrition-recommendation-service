@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from nutrition_recommendation.storage.db import Base
@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 class UserSessionEntity(Base):
     __tablename__ = "user_sessions"
+    __table_args__ = (Index("uq_user_sessions_user_id", "user_id", unique=True),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("account.id"), nullable=False)

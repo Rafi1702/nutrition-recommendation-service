@@ -1,17 +1,25 @@
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from nutrition_recommendation.service.dto.account import AccountRequestDto
+from nutrition_recommendation.service import app
 from nutrition_recommendation.service.routes import auth as auth_module
 from nutrition_recommendation.storage.db import Base
 from nutrition_recommendation.storage.models.account import AccountEntity
+from nutrition_recommendation.storage.models.user_session import UserSessionEntity
 
 
 @pytest.fixture
 def auth_db_session(monkeypatch):
-    engine = create_engine("sqlite:///:memory:")
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     Base.metadata.create_all(bind=engine)
     monkeypatch.setattr(auth_module, "SessionLocal", sessionmaker(bind=engine, autoflush=False, autocommit=False))
     monkeypatch.setitem(
@@ -55,6 +63,28 @@ async def test_signin_verifies_password_and_returns_token(auth_db_session):
         await auth_module.signIn(AccountRequestDto(username="bob", password="wrong-password"))
 
 
+@pytest.mark.asyncio
+async def test_signin_replaces_existing_refresh_session_and_signup_creates_none(auth_db_session):
+    credentials = AccountRequestDto(username="session-user", password="p@ssword123")
+    await auth_module.signUp(credentials)
+
+    with auth_module.SessionLocal() as session:
+        assert session.query(UserSessionEntity).count() == 0
+
+    first_signin = await auth_module.signIn(credentials)
+    second_signin = await auth_module.signIn(credentials)
+
+    with auth_module.SessionLocal() as session:
+        sessions = session.query(UserSessionEntity).all()
+        assert len(sessions) == 1
+        assert sessions[0].refresh_token_hash == auth_module._token_fingerprint(
+            second_signin["refresh_token"]
+        )
+
+    with pytest.raises(HTTPException, match="Invalid or revoked refresh token"):
+        await auth_module.refresh_access_token(first_signin["refresh_token"])
+
+
 def test_token_endpoint_is_registered():
     assert any(
         route.path == "/refresh_token" and "POST" in route.methods
@@ -82,7 +112,6 @@ async def test_refresh_rotates_and_revokes_used_token(auth_db_session):
     )
 
     refreshed = await auth_module.refresh_access_token(signin_result["refresh_token"])
-
     assert refreshed["access_token"]
     assert refreshed["refresh_token"] != signin_result["refresh_token"]
     with pytest.raises(HTTPException) as error:
@@ -91,3 +120,20 @@ async def test_refresh_rotates_and_revokes_used_token(auth_db_session):
 
     rotated = await auth_module.refresh_access_token(refreshed["refresh_token"])
     assert rotated["access_token"]
+
+
+@pytest.mark.asyncio
+async def test_refresh_endpoint_accepts_refresh_token_in_json_body(auth_db_session):
+    credentials = AccountRequestDto(username="body-refresh-user", password="p@ssword123")
+    await auth_module.signUp(credentials)
+    signin_result = await auth_module.signIn(credentials)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/auth/refresh_token",
+            json={"refresh_token": signin_result["refresh_token"]},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["access_token"]
+    assert response.json()["refresh_token"] != signin_result["refresh_token"]

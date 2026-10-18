@@ -4,7 +4,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 import jwt
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Body, HTTPException, status
 from passlib.context import CryptContext
 
 from nutrition_recommendation.service.dto import AccountRequestDto
@@ -15,15 +15,18 @@ from nutrition_recommendation.storage.models import AccountEntity, UserSessionEn
 router = APIRouter()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
+refresh_token_expiry = timedelta(minutes=3)
+access_token_expiry = timedelta(seconds=60)
+
 token = {
     "refresh_token": {
         "value": os.getenv("REFRESH_TOKEN"),
-        "expires_in": timedelta(days=7),
+        "expires_in": refresh_token_expiry,
         "algorithm": "HS256",
     },
     "access_token": {
         "value": os.getenv("ACCESS_TOKEN"),
-        "expires_in": timedelta(minutes=60),
+        "expires_in": access_token_expiry,
         "algorithm": "HS256",
     }
 }
@@ -97,8 +100,9 @@ async def signUp(account: AccountRequestDto):
 
 @router.post("/refresh_token")
 @async_error_handler
-async def refresh_access_token(refresh_token: str):
+async def refresh_access_token(refresh_token: str = Body(..., embed=True)):
     try:
+        print(f"Received refresh token: {refresh_token}")
         refresh_config = token["refresh_token"]
         if not refresh_config["value"]:
             raise HTTPException(
@@ -210,6 +214,7 @@ async def signIn(account: AccountRequestDto):
             )
 
         refresh_token_config = token["refresh_token"]
+
         if not refresh_token_config["value"]:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -221,6 +226,9 @@ async def signIn(account: AccountRequestDto):
         )
         encoded_refresh_token, refresh_expires_at = _create_token(
             db_account.id, db_account.username, "refresh_token"
+        )
+        session.query(UserSessionEntity).filter_by(user_id=db_account.id).delete(
+            synchronize_session=False
         )
         _store_refresh_token(
             session,
