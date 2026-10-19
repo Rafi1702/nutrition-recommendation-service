@@ -8,6 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from nutrition_recommendation.storage.db import Base
 
 if TYPE_CHECKING:
+    from nutrition_recommendation.storage.models.food import FoodEntity
     from nutrition_recommendation.storage.models.user import UserProfileEntity
 
 
@@ -18,4 +19,5 @@ class ConsumeEntity(Base):
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("user_profile.id"), nullable=False)
     food_id: Mapped[int] = mapped_column(Integer, ForeignKey("foods.id"), nullable=False)
     eat_time: Mapped[str] = mapped_column(String, nullable=False)
+    food: Mapped["FoodEntity"] = relationship()
     user: Mapped["UserProfileEntity"] = relationship(back_populates="consumes")

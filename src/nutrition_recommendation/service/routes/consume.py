@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
 from nutrition_recommendation.service.dto.consume import (
     ConsumeFilterRequestDto,
@@ -42,12 +42,12 @@ def _meal_type(value: datetime) -> str:
     return "dinner"
 
 
-def _to_dict(consume: ConsumeEntity) -> dict[str, int | str]:
+def _to_dict(consume: ConsumeEntity) -> dict[str, int | str | dict[str, int | float | str]]:
     eat_time = _parse_utc_time(consume.eat_time, require_timezone=False)
     return {
         "id": consume.id,
         "user_id": consume.user_id,
-        "food_id": consume.food_id,
+        "food": consume.food.to_dict(),
         "eat_time": _format_utc_time(eat_time),
         "meal_type": _meal_type(eat_time),
     }
@@ -55,10 +55,23 @@ def _to_dict(consume: ConsumeEntity) -> dict[str, int | str]:
 
 @router.get("/")
 @async_error_handler
-async def get_consume_logs():
+async def get_consume_logs(
+    cursor: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=20, gt=0, le=100),
+):
     with SessionLocal() as session:
-        consumes = session.query(ConsumeEntity).order_by(ConsumeEntity.id).all()
-        return [_to_dict(consume) for consume in consumes]
+        query = session.query(ConsumeEntity).order_by(ConsumeEntity.id)
+        if cursor is not None:
+            query = query.filter(ConsumeEntity.id > cursor)
+
+        consumes = query.limit(limit + 1).all()
+        has_more = len(consumes) > limit
+        page = consumes[:limit]
+        return {
+            "items": [_to_dict(consume) for consume in page],
+            "next_cursor": page[-1].id if has_more and page else None,
+            "has_more": has_more,
+        }
 
 
 @router.post("/filter")

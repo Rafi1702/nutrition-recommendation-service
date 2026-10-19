@@ -15,7 +15,7 @@ from nutrition_recommendation.storage.models import AccountEntity, UserSessionEn
 router = APIRouter()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-refresh_token_expiry = timedelta(minutes=3)
+refresh_token_expiry = timedelta(hours=1)
 access_token_expiry = timedelta(seconds=60)
 
 token = {
@@ -102,7 +102,6 @@ async def signUp(account: AccountRequestDto):
 @async_error_handler
 async def refresh_access_token(refresh_token: str = Body(..., embed=True)):
     try:
-        print(f"Received refresh token: {refresh_token}")
         refresh_config = token["refresh_token"]
         if not refresh_config["value"]:
             raise HTTPException(
@@ -115,6 +114,8 @@ async def refresh_access_token(refresh_token: str = Body(..., embed=True)):
             refresh_config["value"],
             algorithms=[refresh_config["algorithm"]],
         )
+
+        print(f"Decoded refresh token payload: {payload}")
         account_id = payload.get("sub")
         username = payload.get("username")
 
@@ -135,7 +136,7 @@ async def refresh_access_token(refresh_token: str = Body(..., embed=True)):
             account_id = int(account_id)
         except (TypeError, ValueError):
             raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Invalid refresh token",
             )
 

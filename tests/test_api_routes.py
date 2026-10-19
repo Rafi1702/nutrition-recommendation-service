@@ -57,6 +57,20 @@ async def test_foods_use_id_cursor_pagination(api_db_session):
 async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
     with api_db_session() as session:
         session.add_all(
+            FoodEntity(
+                name=f"Food {food_id}",
+                carbs=1,
+                protein=2,
+                fat=3,
+                total_calories=4,
+                water=5,
+                group_id=1,
+                type_id=1,
+            )
+            for food_id in range(1, 6)
+        )
+        session.flush()
+        session.add_all(
             [
                 ConsumeEntity(user_id=1, food_id=1, eat_time="2026-09-29T08:00:00Z"),
                 ConsumeEntity(user_id=1, food_id=4, eat_time="2026-09-29T10:30:00Z"),
@@ -69,16 +83,33 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
     result = await consume.consume_foods(
         ConsumeRequestDto(user_id=1, food_id=3, eat_time="2026-09-29T10:00:00+02:00")
     )
-    logs = await consume.get_consume_logs()
+    first_page = await consume.get_consume_logs(cursor=None, limit=2)
+    second_page = await consume.get_consume_logs(
+        cursor=first_page["next_cursor"], limit=2
+    )
     filtered = await consume.filter_consume_logs(
         ConsumeFilterRequestDto(eat_time="2026-09-29T08:30:00+00:00")
     )
 
-    assert result["data"]["food_id"] == 3
+    assert result["data"]["food"] == {
+        "id": 3,
+        "name": "Food 3",
+        "carbs": 1,
+        "protein": 2,
+        "fat": 3,
+        "total_calories": 4,
+        "water": 5,
+        "group_id": 1,
+        "type_id": 1,
+    }
     assert result["data"]["eat_time"] == "2026-09-29T08:00:00Z"
     assert result["data"]["meal_type"] == "breakfast"
-    assert len(logs) == 5
-    assert [log["food_id"] for log in filtered] == [1, 4, 3]
+    assert [log["id"] for log in first_page["items"]] == [1, 2]
+    assert first_page["has_more"] is True
+    assert [log["id"] for log in second_page["items"]] == [3, 4]
+    assert second_page["has_more"] is True
+    assert second_page["next_cursor"] == 4
+    assert [log["food"]["id"] for log in filtered] == [1, 4, 3]
     assert all(log["meal_type"] == "breakfast" for log in filtered)
 
 
