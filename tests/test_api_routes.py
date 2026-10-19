@@ -1,10 +1,11 @@
+from types import SimpleNamespace
+
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from nutrition_recommendation.service.dto.consume import (
-    ConsumeFilterRequestDto,
     ConsumeRequestDto,
 )
 from nutrition_recommendation.service.routes import consume, foods
@@ -83,12 +84,18 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
     result = await consume.consume_foods(
         ConsumeRequestDto(user_id=1, food_id=3, eat_time="2026-09-29T10:00:00+02:00")
     )
-    first_page = await consume.get_consume_logs(cursor=None, limit=2)
+    request = SimpleNamespace(state=SimpleNamespace(user_id="1"))
+    first_page = await consume.get_consume_logs(request, cursor=None, limit=2)
     second_page = await consume.get_consume_logs(
-        cursor=first_page["next_cursor"], limit=2
+        request, cursor=first_page["next_cursor"], limit=2
     )
-    filtered = await consume.filter_consume_logs(
-        ConsumeFilterRequestDto(eat_time="2026-09-29T08:30:00+00:00")
+    filtered_first_page = await consume.filter_consume_logs(
+        eat_time="2026-09-29T08:30:00+00:00", cursor=None, limit=2
+    )
+    filtered_second_page = await consume.filter_consume_logs(
+        eat_time="2026-09-29T08:30:00+00:00",
+        cursor=filtered_first_page["next_cursor"],
+        limit=2,
     )
 
     assert result["data"]["food"] == {
@@ -109,8 +116,53 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
     assert [log["id"] for log in second_page["items"]] == [3, 4]
     assert second_page["has_more"] is True
     assert second_page["next_cursor"] == 4
-    assert [log["food"]["id"] for log in filtered] == [1, 4, 3]
-    assert all(log["meal_type"] == "breakfast" for log in filtered)
+    assert [log["food"]["id"] for log in filtered_first_page["items"]] == [1, 4]
+    assert filtered_first_page["has_more"] is True
+    assert [log["food"]["id"] for log in filtered_second_page["items"]] == [3]
+    assert filtered_second_page["has_more"] is False
+    assert filtered_second_page["next_cursor"] is None
+    assert all(
+        log["meal_type"] == "breakfast"
+        for log in filtered_first_page["items"] + filtered_second_page["items"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_consume_logs_only_return_authenticated_users_records(api_db_session):
+    with api_db_session() as session:
+        session.add_all(
+            FoodEntity(
+                name=f"Food {food_id}",
+                carbs=1,
+                protein=2,
+                fat=3,
+                total_calories=4,
+                water=5,
+                group_id=1,
+                type_id=1,
+            )
+            for food_id in range(1, 4)
+        )
+        session.flush()
+        session.add_all(
+            [
+                ConsumeEntity(user_id=1, food_id=1, eat_time="2026-09-29T08:00:00Z"),
+                ConsumeEntity(user_id=2, food_id=2, eat_time="2026-09-29T09:00:00Z"),
+                ConsumeEntity(user_id=1, food_id=3, eat_time="2026-09-29T10:00:00Z"),
+            ]
+        )
+        session.commit()
+
+    request = SimpleNamespace(state=SimpleNamespace(user_id="1"))
+    first_page = await consume.get_consume_logs(request, cursor=None, limit=1)
+    second_page = await consume.get_consume_logs(
+        request, cursor=first_page["next_cursor"], limit=1
+    )
+
+    assert [log["user_id"] for log in first_page["items"]] == [1]
+    assert first_page["has_more"] is True
+    assert [log["user_id"] for log in second_page["items"]] == [1]
+    assert second_page["has_more"] is False
 
 
 @pytest.mark.asyncio
@@ -122,7 +174,7 @@ async def test_consume_endpoints_reject_timezone_naive_timestamps(api_db_session
 
     with pytest.raises(HTTPException) as filter_error:
         await consume.filter_consume_logs(
-            ConsumeFilterRequestDto(eat_time="2026-09-29T08:00:00")
+            eat_time="2026-09-29T08:00:00"
         )
 
     assert create_error.value.status_code == 422

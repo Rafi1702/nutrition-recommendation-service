@@ -1,11 +1,8 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 
-from nutrition_recommendation.service.dto.consume import (
-    ConsumeFilterRequestDto,
-    ConsumeRequestDto,
-)
+from nutrition_recommendation.service.dto.consume import ConsumeRequestDto
 from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import SessionLocal
 from nutrition_recommendation.storage.models import ConsumeEntity
@@ -56,11 +53,14 @@ def _to_dict(consume: ConsumeEntity) -> dict[str, int | str | dict[str, int | fl
 @router.get("/")
 @async_error_handler
 async def get_consume_logs(
+    request: Request,
     cursor: int | None = Query(default=None, gt=0),
     limit: int = Query(default=20, gt=0, le=100),
 ):
     with SessionLocal() as session:
-        query = session.query(ConsumeEntity).order_by(ConsumeEntity.id)
+        query = session.query(ConsumeEntity).filter(
+            ConsumeEntity.user_id == int(request.state.user_id)
+        ).order_by(ConsumeEntity.id)
         if cursor is not None:
             query = query.filter(ConsumeEntity.id > cursor)
 
@@ -74,23 +74,35 @@ async def get_consume_logs(
         }
 
 
-@router.post("/filter")
+@router.get("/filter")
 @async_error_handler
-async def filter_consume_logs(request: ConsumeFilterRequestDto):
-    filter_time = _parse_utc_time(request.eat_time)
+async def filter_consume_logs(
+    eat_time: str = Query(...),
+    cursor: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=20, gt=0, le=100),
+):
+    filter_time = _parse_utc_time(eat_time)
     filter_meal = _meal_type(filter_time)
     with SessionLocal() as session:
-        consumes = (
-            session.query(ConsumeEntity)
-            .order_by(ConsumeEntity.id)
-            .all()
-        )
+        query = session.query(ConsumeEntity).order_by(ConsumeEntity.id)
+        if cursor is not None:
+            query = query.filter(ConsumeEntity.id > cursor)
+
         filtered_consumes = []
-        for consume in consumes:
+        for consume in query:
             consume_time = _parse_utc_time(consume.eat_time, require_timezone=False)
             if consume_time.date() == filter_time.date() and _meal_type(consume_time) == filter_meal:
                 filtered_consumes.append(consume)
-        return [_to_dict(consume) for consume in filtered_consumes]
+                if len(filtered_consumes) > limit:
+                    break
+
+        has_more = len(filtered_consumes) > limit
+        page = filtered_consumes[:limit]
+        return {
+            "items": [_to_dict(consume) for consume in page],
+            "next_cursor": page[-1].id if has_more and page else None,
+            "has_more": has_more,
+        }
 
 
 @router.post("/")
