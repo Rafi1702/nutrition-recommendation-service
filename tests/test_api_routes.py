@@ -11,7 +11,12 @@ from nutrition_recommendation.service.dto.consume import (
 from nutrition_recommendation.service.routes import consume, foods
 from nutrition_recommendation.service import utils
 from nutrition_recommendation.storage.db import Base
-from nutrition_recommendation.storage.models import AccountEntity, ConsumeEntity, FoodEntity
+from nutrition_recommendation.storage.models import (
+    AccountEntity,
+    ConsumeEntity,
+    FoodEntity,
+    MealType,
+)
 from nutrition_recommendation.storage.models.user import UserProfileEntity
 from nutrition_recommendation.storage.seeders import seeds
 
@@ -73,27 +78,28 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
         session.flush()
         session.add_all(
             [
-                ConsumeEntity(user_id=1, food_id=1, eat_time="2026-09-29T08:00:00Z"),
-                ConsumeEntity(user_id=1, food_id=4, eat_time="2026-09-29T10:30:00Z"),
-                ConsumeEntity(user_id=1, food_id=2, eat_time="2026-09-29T12:00:00Z"),
-                ConsumeEntity(user_id=1, food_id=5, eat_time="2026-09-30T08:00:00Z"),
+                ConsumeEntity(user_id=1, food_id=1, meal_type=MealType.BREAKFAST),
+                ConsumeEntity(user_id=1, food_id=4, meal_type=MealType.BREAKFAST),
+                ConsumeEntity(user_id=1, food_id=2, meal_type=MealType.LUNCH),
+                ConsumeEntity(user_id=1, food_id=5, meal_type=MealType.BREAKFAST),
             ]
         )
         session.commit()
 
     result = await consume.consume_foods(
-        ConsumeRequestDto(user_id=1, food_id=3, eat_time="2026-09-29T10:00:00+02:00")
+        ConsumeRequestDto(user_id=1, food_id=3, meal_type=MealType.BREAKFAST)
     )
     request = SimpleNamespace(state=SimpleNamespace(user_id="1"))
-    first_page = await consume.get_consume_logs(request, cursor=None, limit=2)
-    second_page = await consume.get_consume_logs(
-        request, cursor=first_page["next_cursor"], limit=2
+    logs = await consume.get_consume_logs(request, mealtype=None)
+    breakfast_logs = await consume.get_consume_logs(
+        request, mealtype=MealType.BREAKFAST
     )
     filtered_first_page = await consume.filter_consume_logs(
-        eat_time="2026-09-29T08:30:00+00:00", cursor=None, limit=2
+        request, meal_type=MealType.BREAKFAST, cursor=None, limit=2
     )
     filtered_second_page = await consume.filter_consume_logs(
-        eat_time="2026-09-29T08:30:00+00:00",
+        request,
+        meal_type=MealType.BREAKFAST,
         cursor=filtered_first_page["next_cursor"],
         limit=2,
     )
@@ -109,20 +115,18 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
         "group_id": 1,
         "type_id": 1,
     }
-    assert result["data"]["eat_time"] == "2026-09-29T08:00:00Z"
-    assert result["data"]["meal_type"] == "breakfast"
-    assert [log["id"] for log in first_page["items"]] == [1, 2]
-    assert first_page["has_more"] is True
-    assert [log["id"] for log in second_page["items"]] == [3, 4]
-    assert second_page["has_more"] is True
-    assert second_page["next_cursor"] == 4
+    assert result["data"]["meal_type"] == MealType.BREAKFAST.value
+    assert [log["id"] for log in logs["items"]] == [1, 2, 3, 4, 5]
+    assert [log["id"] for log in breakfast_logs["items"]] == [1, 2, 4, 5]
+    assert "next_cursor" not in logs
+    assert "has_more" not in logs
     assert [log["food"]["id"] for log in filtered_first_page["items"]] == [1, 4]
     assert filtered_first_page["has_more"] is True
-    assert [log["food"]["id"] for log in filtered_second_page["items"]] == [3]
+    assert [log["food"]["id"] for log in filtered_second_page["items"]] == [5, 3]
     assert filtered_second_page["has_more"] is False
     assert filtered_second_page["next_cursor"] is None
     assert all(
-        log["meal_type"] == "breakfast"
+        log["meal_type"] == MealType.BREAKFAST.value
         for log in filtered_first_page["items"] + filtered_second_page["items"]
     )
 
@@ -146,39 +150,21 @@ async def test_consume_logs_only_return_authenticated_users_records(api_db_sessi
         session.flush()
         session.add_all(
             [
-                ConsumeEntity(user_id=1, food_id=1, eat_time="2026-09-29T08:00:00Z"),
-                ConsumeEntity(user_id=2, food_id=2, eat_time="2026-09-29T09:00:00Z"),
-                ConsumeEntity(user_id=1, food_id=3, eat_time="2026-09-29T10:00:00Z"),
+                ConsumeEntity(user_id=1, food_id=1, meal_type=MealType.BREAKFAST),
+                ConsumeEntity(user_id=2, food_id=2, meal_type=MealType.BREAKFAST),
+                ConsumeEntity(user_id=1, food_id=3, meal_type=MealType.BREAKFAST),
             ]
         )
         session.commit()
 
     request = SimpleNamespace(state=SimpleNamespace(user_id="1"))
-    first_page = await consume.get_consume_logs(request, cursor=None, limit=1)
-    second_page = await consume.get_consume_logs(
-        request, cursor=first_page["next_cursor"], limit=1
-    )
+    logs = await consume.get_consume_logs(request, mealtype=None)
 
-    assert [log["user_id"] for log in first_page["items"]] == [1]
-    assert first_page["has_more"] is True
-    assert [log["user_id"] for log in second_page["items"]] == [1]
-    assert second_page["has_more"] is False
+    assert [log["user_id"] for log in logs["items"]] == [1, 1]
 
 
-@pytest.mark.asyncio
-async def test_consume_endpoints_reject_timezone_naive_timestamps(api_db_session):
-    with pytest.raises(HTTPException) as create_error:
-        await consume.consume_foods(
-            ConsumeRequestDto(user_id=1, food_id=3, eat_time="2026-09-29T08:00:00")
-        )
-
-    with pytest.raises(HTTPException) as filter_error:
-        await consume.filter_consume_logs(
-            eat_time="2026-09-29T08:00:00"
-        )
-
-    assert create_error.value.status_code == 422
-    assert filter_error.value.status_code == 422
+def test_meal_type_enum_values():
+    assert [meal_type.value for meal_type in MealType] == [1, 2, 3]
 
 
 def test_consume_seeder_keeps_ten_foods_per_meal_time(monkeypatch):
@@ -212,7 +198,7 @@ def test_consume_seeder_keeps_ten_foods_per_meal_time(monkeypatch):
             ConsumeEntity(
                 user_id=profile.id,
                 food_id=1,
-                eat_time="2026-10-18T08:00:00Z",
+                meal_type=MealType.BREAKFAST,
             )
         )
         session.commit()
@@ -227,9 +213,13 @@ def test_consume_seeder_keeps_ten_foods_per_meal_time(monkeypatch):
         assert len(consumes) == 30
         assert [consume.food_id for consume in consumes] == list(range(1, 31))
         assert {
-            eat_time: sum(consume.eat_time[11:19] == eat_time for consume in consumes)
-            for eat_time in seeds.CONSUME_MEAL_TIMES
-        } == {"08:00:00": 10, "12:00:00": 10, "18:00:00": 10}
+            meal_type: sum(consume.meal_type == meal_type for consume in consumes)
+            for meal_type in seeds.CONSUME_MEAL_TYPES
+        } == {
+            MealType.BREAKFAST: 10,
+            MealType.LUNCH: 10,
+            MealType.DINNER: 10,
+        }
 
 
 @pytest.mark.asyncio

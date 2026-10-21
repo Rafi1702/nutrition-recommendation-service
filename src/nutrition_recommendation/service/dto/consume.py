@@ -1,8 +1,10 @@
 from dataclasses import dataclass
 
+from nutrition_recommendation.storage.models.consume import MealType
+
 
 @dataclass
 class ConsumeRequestDto:
     user_id: int
     food_id: int
-    eat_time: str  # ISO 8601 format (e.g., "2023-03-15T12:30:00Z")
+    meal_type: MealType
