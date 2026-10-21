@@ -4,12 +4,13 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 import jwt
-from fastapi import APIRouter, Body, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, status
 from passlib.context import CryptContext
+from sqlalchemy.orm import Session
 
 from nutrition_recommendation.service.dto import AccountRequestDto
 from nutrition_recommendation.service.utils import async_error_handler
-from nutrition_recommendation.storage.db import SessionLocal
+from nutrition_recommendation.storage.db import get_db
 from nutrition_recommendation.storage.models import AccountEntity, UserSessionEntity
 
 router = APIRouter()
@@ -72,8 +73,8 @@ def _store_refresh_token(
 
 @router.post("/sign_up")
 @async_error_handler
-async def signUp(account: AccountRequestDto):
-    with SessionLocal() as session:
+async def signUp(account: AccountRequestDto, db: Session = Depends(get_db)):
+    with db as session:
         existing_account = (
             session.query(AccountEntity)
             .filter(AccountEntity.username == account.username)
@@ -100,7 +101,10 @@ async def signUp(account: AccountRequestDto):
 
 @router.post("/refresh_token")
 @async_error_handler
-async def refresh_access_token(refresh_token: str = Body(..., embed=True)):
+async def refresh_access_token(
+    refresh_token: str = Body(..., embed=True),
+    db: Session = Depends(get_db),
+):
     try:
         refresh_config = token["refresh_token"]
         if not refresh_config["value"]:
@@ -140,7 +144,7 @@ async def refresh_access_token(refresh_token: str = Body(..., embed=True)):
                 detail="Invalid refresh token",
             )
 
-        with SessionLocal() as session:
+        with db as session:
             now = datetime.now(timezone.utc).replace(tzinfo=None)
             deleted_count = (
                 session.query(UserSessionEntity)
@@ -193,8 +197,8 @@ async def refresh_access_token(refresh_token: str = Body(..., embed=True)):
 
 @router.post("/sign_in")
 @async_error_handler
-async def signIn(account: AccountRequestDto):
-    with SessionLocal() as session:
+async def signIn(account: AccountRequestDto, db: Session = Depends(get_db)):
+    with db as session:
         db_account = (
             session.query(AccountEntity)
             .filter(AccountEntity.username == account.username)

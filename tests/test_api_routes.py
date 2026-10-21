@@ -26,8 +26,6 @@ def api_db_session(monkeypatch):
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
     session_local = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-    monkeypatch.setattr(foods, "SessionLocal", session_local)
-    monkeypatch.setattr(consume, "SessionLocal", session_local)
     yield session_local
 
 
@@ -49,8 +47,11 @@ async def test_foods_use_id_cursor_pagination(api_db_session):
         )
         session.commit()
 
-    first_page = await foods.get_foods(cursor=None, limit=2)
-    second_page = await foods.get_foods(cursor=first_page["next_cursor"], limit=2)
+    with api_db_session() as db:
+        first_page = await foods.get_foods(db=db, cursor=None, limit=2)
+        second_page = await foods.get_foods(
+            db=db, cursor=first_page["next_cursor"], limit=2
+        )
 
     assert [food["id"] for food in first_page["items"]] == [1, 2]
     assert first_page["has_more"] is True
@@ -86,23 +87,24 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
         )
         session.commit()
 
-    result = await consume.consume_foods(
-        ConsumeRequestDto(user_id=1, food_id=3, meal_type=MealType.BREAKFAST)
-    )
-    request = SimpleNamespace(state=SimpleNamespace(user_id="1"))
-    logs = await consume.get_consume_logs(request, mealtype=None)
-    breakfast_logs = await consume.get_consume_logs(
-        request, mealtype=MealType.BREAKFAST
-    )
-    filtered_first_page = await consume.filter_consume_logs(
-        request, meal_type=MealType.BREAKFAST, cursor=None, limit=2
-    )
-    filtered_second_page = await consume.filter_consume_logs(
-        request,
-        meal_type=MealType.BREAKFAST,
-        cursor=filtered_first_page["next_cursor"],
-        limit=2,
-    )
+    with api_db_session() as db:
+        result = await consume.consume_foods(
+            ConsumeRequestDto(user_id=1, food_id=3, meal_type=MealType.BREAKFAST),
+            db=db,
+        )
+        logs = await consume.get_consume_logs(db=db, mealtype=None)
+        breakfast_logs = await consume.get_consume_logs(
+            db=db, mealtype=MealType.BREAKFAST
+        )
+        filtered_first_page = await consume.filter_consume_logs(
+            db=db, meal_type=MealType.BREAKFAST, cursor=None, limit=2
+        )
+        filtered_second_page = await consume.filter_consume_logs(
+            db=db,
+            meal_type=MealType.BREAKFAST,
+            cursor=filtered_first_page["next_cursor"],
+            limit=2,
+        )
 
     assert result["data"]["food"] == {
         "id": 3,
@@ -158,9 +160,16 @@ async def test_consume_logs_only_return_authenticated_users_records(api_db_sessi
         session.commit()
 
     request = SimpleNamespace(state=SimpleNamespace(user_id="1"))
-    logs = await consume.get_consume_logs(request, mealtype=None)
+    with api_db_session() as db:
+        all_logs = await consume.get_consume_logs(db=db)
+        filtered_logs = await consume.filter_consume_logs(
+            db=db, meal_type=MealType.BREAKFAST, cursor=None, limit=20
+        )
+        current_user_logs = await consume.get_user_consume_logs(request, db=db)
 
-    assert [log["user_id"] for log in logs["items"]] == [1, 1]
+    assert [log["user_id"] for log in all_logs["items"]] == [1, 2, 1]
+    assert [log["user_id"] for log in filtered_logs["items"]] == [1, 2, 1]
+    assert [log["user_id"] for log in current_user_logs["items"]] == [1, 1]
 
 
 def test_meal_type_enum_values():

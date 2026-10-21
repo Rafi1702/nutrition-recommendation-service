@@ -1,7 +1,8 @@
 import sys
+from collections.abc import Generator
 
 from sqlalchemy import create_engine
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 # Contoh menggunakan SQLite lokal
 SQLALCHEMY_DATABASE_URL = "sqlite:////Users/mbp/Desktop/OtherProjects/backend/nutrition-recommendation/app.db"
@@ -19,6 +20,13 @@ except Exception as e:
     print(f"Error creating database engine or session: {e}")
     sys.exit(1)
 
+
+def get_db() -> Generator[Session, None, None]:
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
 
 
 
