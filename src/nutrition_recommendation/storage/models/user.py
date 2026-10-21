@@ -3,7 +3,7 @@ from __future__ import annotations
 import enum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, Integer, String
+from sqlalchemy import Float, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from nutrition_recommendation.storage.db import Base
 
@@ -15,6 +15,14 @@ class GenderEnum(enum.Enum):
     FEMALE = "female"
 
 
+class ActivityLevel(enum.Enum):
+    SEDENTARY = "sedentary"
+    LIGHT = "light"
+    MODERATE = "moderate"
+    VERY_ACTIVE = "very_active"
+    EXTRA_ACTIVE = "extra_active"
+
+
 class UserProfileEntity(Base):
     __tablename__ = "user_profile"
 
@@ -22,6 +30,13 @@ class UserProfileEntity(Base):
     age: Mapped[int] = mapped_column(Integer, nullable=False)
     gender: Mapped[str] = mapped_column(String, nullable=False)
     weight: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[float | None] = mapped_column(Float, nullable=True)
+    activity: Mapped[str] = mapped_column(
+        String,
+        nullable=False,
+        default=ActivityLevel.SEDENTARY.value,
+        server_default=ActivityLevel.SEDENTARY.value,
+    )
     account_id: Mapped[int] = mapped_column(Integer, ForeignKey("account.id"), nullable=False)
     account: Mapped["AccountEntity"] = relationship("AccountEntity", back_populates="child")
     consumes: Mapped[list["ConsumeEntity"]] = relationship(
@@ -39,10 +54,72 @@ class UserProfileEntity(Base):
     def to_dict(self):
         return {
             "id": self.id,
-            "user_id": self.user_id,
+            "user_id": self.account_id,
             "age": self.age,
             "gender": self.gender,
             "weight": self.weight,
-            "bmi": None,
+            "height": self.height,
+            "activity": self.activity or ActivityLevel.SEDENTARY.value,
+            "bmi": self.get_bmi(),
         }
 
+    def get_bmi(self) -> float | None:
+        """Calculate BMI using weight in kilograms and height in centimeters."""
+        if self.height is None:
+            return None
+        if self.height <= 0:
+            raise ValueError("Height must be greater than zero centimeters")
+        return round(self.weight / (self.height / 100) ** 2, 2)
+
+    def get_bmr(self) -> float | None:
+        """Calculate BMR in kcal/day using the Revised Harris-Benedict equation."""
+        if self.height is None:
+            return None
+        if self.height <= 0:
+            raise ValueError("Height must be greater than zero centimeters")
+        if self.weight <= 0:
+            raise ValueError("Weight must be greater than zero kilograms")
+        if self.age <= 0:
+            raise ValueError("Age must be greater than zero years")
+
+        gender = self.gender.lower()
+        if gender == GenderEnum.MALE.value:
+            bmr = (
+                88.362
+                + 13.397 * self.weight
+                + 4.799 * self.height
+                - 5.677 * self.age
+            )
+        elif gender == GenderEnum.FEMALE.value:
+            bmr = (
+                447.593
+                + 9.247 * self.weight
+                + 3.098 * self.height
+                - 4.330 * self.age
+            )
+        else:
+            raise ValueError(f"Unsupported gender for BMR calculation: {self.gender}")
+
+        return round(bmr, 2)
+
+    def get_activity_multiplier(self) -> float:
+        """Return the multiplier associated with this profile's activity level."""
+        multipliers = {
+            ActivityLevel.SEDENTARY.value: 1.2,
+            ActivityLevel.LIGHT.value: 1.375,
+            ActivityLevel.MODERATE.value: 1.55,
+            ActivityLevel.VERY_ACTIVE.value: 1.725,
+            ActivityLevel.EXTRA_ACTIVE.value: 1.9,
+        }
+        activity = self.activity or ActivityLevel.SEDENTARY.value
+        try:
+            return multipliers[activity]
+        except KeyError as error:
+            raise ValueError(f"Unsupported activity level: {activity}") from error
+
+    def get_tdee(self) -> float | None:
+        """Estimate daily energy expenditure using the profile's activity level."""
+        bmr = self.get_bmr()
+        if bmr is None:
+            return None
+        return round(bmr * self.get_activity_multiplier(), 2)

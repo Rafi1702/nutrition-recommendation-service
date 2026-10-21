@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request, status
 from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import SessionLocal
-from nutrition_recommendation.storage.models import UserProfileEntity
+from nutrition_recommendation.storage.models import ActivityLevel, UserProfileEntity
 
 
 router = APIRouter()
@@ -18,7 +18,9 @@ def check_user_profile_exists(session, account_id: int):
     return user_profile
 
 
-def _profile_to_dict(user_profile: UserProfileEntity) -> dict[str, int | str]:
+def _profile_to_dict(
+    user_profile: UserProfileEntity,
+) -> dict[str, int | float | str | None]:
     return {
         "id": user_profile.id,
         "user_id": user_profile.account_id,
@@ -26,6 +28,9 @@ def _profile_to_dict(user_profile: UserProfileEntity) -> dict[str, int | str]:
         "age": user_profile.age,
         "gender": user_profile.gender,
         "weight": user_profile.weight,
+        "height": user_profile.height,
+        "activity": user_profile.activity,
+        "bmi": user_profile.get_bmi(),
     }
 
 
@@ -39,6 +44,7 @@ async def get_user_profile(request: Request):
         return _profile_to_dict(user_profile)
 
 
+
 @router.put("/profile")
 @async_error_handler
 async def update_user_profile(request: Request, updated_profile: dict):
@@ -47,7 +53,25 @@ async def update_user_profile(request: Request, updated_profile: dict):
         user_profile = check_user_profile_exists(session, account_id)
 
         for key, value in updated_profile.items():
-            if key in {"age", "gender", "weight"}:
+            if key in {"age", "gender", "weight", "height", "activity"}:
+                if key == "height" and (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or value <= 0
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail="height must be greater than zero centimeters",
+                    )
+                if key == "activity":
+                    try:
+                        value = ActivityLevel(value).value
+                    except (TypeError, ValueError) as error:
+                        allowed_values = ", ".join(level.value for level in ActivityLevel)
+                        raise HTTPException(
+                            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail=f"activity must be one of: {allowed_values}",
+                        ) from error
                 setattr(user_profile, key, value)
         
         session.commit()
@@ -55,4 +79,3 @@ async def update_user_profile(request: Request, updated_profile: dict):
             "message": "User profile updated successfully",
             "profile": _profile_to_dict(user_profile),
         }
-

@@ -1,15 +1,13 @@
-from datetime import date
-
 from nutrition_recommendation.storage.db import SessionLocal, engine, Base
 from nutrition_recommendation.storage.models.food import FoodGroupEntity, FoodTypeEntity  # Sesuaikan nama model FoodType Anda
 from nutrition_recommendation.storage.models.account import AccountEntity
-from nutrition_recommendation.storage.models.consume import ConsumeEntity
+from nutrition_recommendation.storage.models.consume import ConsumeEntity, MealType
 from nutrition_recommendation.storage.models.food import FoodEntity
 from nutrition_recommendation.storage.models.user import UserProfileEntity
 
-CONSUME_MEAL_TIMES = ("08:00:00", "12:00:00", "18:00:00")
+CONSUME_MEAL_TYPES = (MealType.BREAKFAST, MealType.LUNCH, MealType.DINNER)
 CONSUMES_PER_MEAL = 10
-TEST_CONSUME_COUNT = len(CONSUME_MEAL_TIMES) * CONSUMES_PER_MEAL
+TEST_CONSUME_COUNT = len(CONSUME_MEAL_TYPES) * CONSUMES_PER_MEAL
 
 def run_seeding_master():
   db = SessionLocal()
@@ -109,12 +107,11 @@ def run_seeding_test_consumes():
     db.query(ConsumeEntity).filter_by(user_id=profile.id).delete(
         synchronize_session=False
     )
-    seed_date = date.today().isoformat()
     consumes = [
         ConsumeEntity(
             user_id=profile.id,
             food_id=food.id,
-            eat_time=f"{seed_date}T{CONSUME_MEAL_TIMES[index % len(CONSUME_MEAL_TIMES)]}Z",
+        meal_type=CONSUME_MEAL_TYPES[index % len(CONSUME_MEAL_TYPES)],
         )
         for index, food in enumerate(foods)
     ]
