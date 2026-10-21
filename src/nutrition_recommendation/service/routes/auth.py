@@ -8,7 +8,11 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 from passlib.context import CryptContext
 from sqlalchemy.orm import Session
 
-from nutrition_recommendation.service.dto import AccountRequestDto
+from nutrition_recommendation.service.dto import (
+    AccountRequestDto,
+    AuthTokenResponseDto,
+    SignUpResponseDto,
+)
 from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import get_db
 from nutrition_recommendation.storage.models import AccountEntity, UserSessionEntity
@@ -71,7 +75,7 @@ def _store_refresh_token(
 
 
 
-@router.post("/sign_up")
+@router.post("/sign_up", response_model=SignUpResponseDto)
 @async_error_handler
 async def signUp(account: AccountRequestDto, db: Session = Depends(get_db)):
     with db as session:
@@ -99,7 +103,7 @@ async def signUp(account: AccountRequestDto, db: Session = Depends(get_db)):
             "user": {"id": db_account.id, "username": db_account.username},
         }
 
-@router.post("/refresh_token")
+@router.post("/refresh_token", response_model=AuthTokenResponseDto)
 @async_error_handler
 async def refresh_access_token(
     refresh_token: str = Body(..., embed=True),
@@ -195,7 +199,7 @@ async def refresh_access_token(
             detail="Invalid refresh token",
         )
 
-@router.post("/sign_in")
+@router.post("/sign_in", response_model=AuthTokenResponseDto)
 @async_error_handler
 async def signIn(account: AccountRequestDto, db: Session = Depends(get_db)):
     with db as session:

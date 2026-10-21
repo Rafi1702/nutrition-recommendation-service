@@ -1,10 +1,34 @@
 from .account import AccountRequestDto
-from .consume import ConsumeRequestDto
-from .food import FoodResponsesDto
+from .account import AccountSummaryDto, AuthTokenResponseDto, SignUpResponseDto
+from .consume import (
+    ConsumeCreatedResponseDto,
+    ConsumeLogDto,
+    ConsumeLogsPageResponseDto,
+    ConsumeLogsResponseDto,
+    ConsumeRequestDto,
+)
+from .food import FoodListResponseDto, FoodResponseDto
+from .profile import (
+    DailyTotalConsumptionResponseDto,
+    UserProfileResponseDto,
+    UserProfileUpdatedResponseDto,
+    UserProfileUpdateDto,
+)
 
 __all__ = [
     "AccountRequestDto",
+    "AccountSummaryDto",
+    "AuthTokenResponseDto",
+    "SignUpResponseDto",
+    "ConsumeCreatedResponseDto",
+    "ConsumeLogDto",
+    "ConsumeLogsPageResponseDto",
+    "ConsumeLogsResponseDto",
     "ConsumeRequestDto",
-    "FoodResponsesDto",
+    "FoodListResponseDto",
+    "FoodResponseDto",
+    "DailyTotalConsumptionResponseDto",
+    "UserProfileResponseDto",
+    "UserProfileUpdatedResponseDto",
+    "UserProfileUpdateDto",
 ]
-

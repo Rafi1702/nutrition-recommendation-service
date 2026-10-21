@@ -1,15 +1,21 @@
+from pydantic import BaseModel, ConfigDict
 
-from dataclasses import dataclass
 
+class FoodResponseDto(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
 
-@dataclass
-class FoodResponsesDto:
     id: int
     name: str
     carbs: float
     protein: float
     fat: float
-    total_calories: float
+    total_calories: int
     water: float
     group_id: int
     type_id: int
+
+
+class FoodListResponseDto(BaseModel):
+    items: list[FoodResponseDto]
+    next_cursor: int | None
+    has_more: bool

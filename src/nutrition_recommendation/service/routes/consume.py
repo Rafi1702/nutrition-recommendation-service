@@ -1,7 +1,12 @@
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
-from nutrition_recommendation.service.dto.consume import ConsumeRequestDto
+from nutrition_recommendation.service.dto import (
+    ConsumeCreatedResponseDto,
+    ConsumeLogsPageResponseDto,
+    ConsumeLogsResponseDto,
+    ConsumeRequestDto,
+)
 from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import get_db
 from nutrition_recommendation.storage.models import ConsumeEntity, MealType
@@ -18,7 +23,7 @@ def _to_dict(consume: ConsumeEntity) -> dict[str, int | str | dict[str, int | fl
     }
 
 
-@router.get("/")
+@router.get("/", response_model=ConsumeLogsResponseDto)
 @async_error_handler
 async def get_consume_logs(
     db: Session = Depends(get_db),
@@ -32,7 +37,7 @@ async def get_consume_logs(
     return {"items": [_to_dict(consume) for consume in consumes]}
 
 
-@router.get("/me")
+@router.get("/me", response_model=ConsumeLogsResponseDto)
 @async_error_handler
 async def get_user_consume_logs(
     request: Request,
@@ -49,7 +54,7 @@ async def get_user_consume_logs(
     return {"items": [_to_dict(consume) for consume in consumes]}
 
 
-@router.get("/filter")
+@router.get("/filter", response_model=ConsumeLogsPageResponseDto)
 @async_error_handler
 async def filter_consume_logs(
     db: Session = Depends(get_db),
@@ -75,7 +80,7 @@ async def filter_consume_logs(
     }
 
 
-@router.post("/")
+@router.post("/", response_model=ConsumeCreatedResponseDto)
 @async_error_handler
 async def consume_foods(request: ConsumeRequestDto, db: Session = Depends(get_db)):
     consume = ConsumeEntity(

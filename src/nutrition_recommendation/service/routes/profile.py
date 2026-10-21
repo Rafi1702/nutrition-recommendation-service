@@ -1,9 +1,22 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from nutrition_recommendation.service.dto import (
+    DailyTotalConsumptionResponseDto,
+    UserProfileResponseDto,
+    UserProfileUpdatedResponseDto,
+    UserProfileUpdateDto,
+)
 from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import get_db
-from nutrition_recommendation.storage.models import ActivityLevel, UserProfileEntity
+from nutrition_recommendation.storage.models import (
+    ActivityLevel,
+    ConsumeEntity,
+    FoodEntity,
+    MealType,
+    UserProfileEntity,
+)
 
 
 router = APIRouter()
@@ -35,39 +48,71 @@ def _profile_to_dict(
         "bmi": user_profile.get_bmi(),
     }
 
-@router.get("/profile/daily-total-consumption")
+@router.get(
+    "/profile/daily-total-consumption",
+    response_model=DailyTotalConsumptionResponseDto,
+)
 @async_error_handler
 async def get_daily_total_consumption(request: Request, db: Session = Depends(get_db)):
     account_id = int(request.state.user_id)
     user_profile = check_user_profile_exists(db, account_id)
-    daily_total_consumption = user_profile.get_daily_total_consumption(db)
+
+    totals_by_meal = (
+        db.query(ConsumeEntity.meal_type, func.sum(FoodEntity.total_calories))
+        .join(FoodEntity, FoodEntity.id == ConsumeEntity.food_id)
+        .filter(ConsumeEntity.user_id == user_profile.id)
+        .group_by(ConsumeEntity.meal_type)
+        .all()
+    )
+    daily_total_consumption = {
+        "breakfast_total": 0,
+        "lunch_total": 0,
+        "dinner_total": 0,
+    }
+    total_fields = {
+        MealType.BREAKFAST: "breakfast_total",
+        MealType.LUNCH: "lunch_total",
+        MealType.DINNER: "dinner_total",
+    }
+    for meal_type, total_calories in totals_by_meal:
+        daily_total_consumption[total_fields[meal_type]] = total_calories
+
     return {
         "user_id": user_profile.account_id,
-        "daily_total_consumption": daily_total_consumption,
+        **daily_total_consumption,
     }
 
 
-@router.get("/profile")
+@router.get("/profile", response_model=UserProfileResponseDto | None)
 @async_error_handler
-async def get_user_profile(request: Request, db: Session = Depends(get_db)):
+async def get_user_profile(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, int | float | str | None] | None:
     account_id = int(request.state.user_id)
     print(f"Fetching user profile for account_id: {account_id}")
-    user_profile = check_user_profile_exists(db, account_id)
+    user_profile = (
+        db.query(UserProfileEntity)
+        .filter(UserProfileEntity.account_id == account_id)
+        .first()
+    )
+    if user_profile is None:
+        return None
     return _profile_to_dict(user_profile)
 
 
 
-@router.put("/profile")
+@router.put("/profile", response_model=UserProfileUpdatedResponseDto)
 @async_error_handler
 async def update_user_profile(
     request: Request,
-    updated_profile: dict,
+    updated_profile: UserProfileUpdateDto,
     db: Session = Depends(get_db),
 ):
     account_id = int(request.state.user_id)
     user_profile = check_user_profile_exists(db, account_id)
 
-    for key, value in updated_profile.items():
+    for key, value in updated_profile.model_dump(exclude_unset=True).items():
         if key in {"age", "gender", "weight", "height", "activity"}:
             if key == "height" and (
                 isinstance(value, bool)

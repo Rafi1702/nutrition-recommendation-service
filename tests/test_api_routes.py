@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from nutrition_recommendation.service.dto.consume import (
     ConsumeRequestDto,
 )
-from nutrition_recommendation.service.routes import consume, foods
+from nutrition_recommendation.service.routes import consume, foods, profile
 from nutrition_recommendation.service import utils
 from nutrition_recommendation.storage.db import Base
 from nutrition_recommendation.storage.models import (
@@ -170,6 +170,97 @@ async def test_consume_logs_only_return_authenticated_users_records(api_db_sessi
     assert [log["user_id"] for log in all_logs["items"]] == [1, 2, 1]
     assert [log["user_id"] for log in filtered_logs["items"]] == [1, 2, 1]
     assert [log["user_id"] for log in current_user_logs["items"]] == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_daily_total_consumption_aggregates_current_profile_by_meal(api_db_session):
+    with api_db_session() as session:
+        current_account = AccountEntity(username="current")
+        other_account = AccountEntity(username="other")
+        session.add_all([current_account, other_account])
+        session.flush()
+
+        current_profile = UserProfileEntity(
+            age=30,
+            gender="male",
+            weight=70,
+            account_id=current_account.id,
+        )
+        other_profile = UserProfileEntity(
+            age=30,
+            gender="female",
+            weight=60,
+            account_id=other_account.id,
+        )
+        session.add_all([current_profile, other_profile])
+        session.flush()
+
+        session.add_all(
+            [
+                FoodEntity(
+                    name=f"Food {food_id}",
+                    carbs=1,
+                    protein=2,
+                    fat=3,
+                    total_calories=calories,
+                    water=5,
+                    group_id=1,
+                    type_id=1,
+                )
+                for food_id, calories in enumerate([100, 250, 900], start=1)
+            ]
+        )
+        session.flush()
+        session.add_all(
+            [
+                ConsumeEntity(
+                    user_id=current_profile.id,
+                    food_id=1,
+                    meal_type=MealType.BREAKFAST,
+                ),
+                ConsumeEntity(
+                    user_id=current_profile.id,
+                    food_id=2,
+                    meal_type=MealType.LUNCH,
+                ),
+                ConsumeEntity(
+                    user_id=other_profile.id,
+                    food_id=3,
+                    meal_type=MealType.BREAKFAST,
+                ),
+            ]
+        )
+        session.commit()
+        current_account_id = current_account.id
+
+    request = SimpleNamespace(
+        state=SimpleNamespace(user_id=str(current_account_id))
+    )
+    with api_db_session() as db:
+        result = await profile.get_daily_total_consumption(request, db=db)
+
+    assert result == {
+        "user_id": current_account_id,
+        "breakfast_total": 100,
+        "lunch_total": 250,
+        "dinner_total": 0,
+    }
+
+
+@pytest.mark.asyncio
+async def test_get_user_profile_returns_none_when_account_has_no_profile(api_db_session):
+    with api_db_session() as db:
+        account = AccountEntity(username="no-profile", password="hashed")
+        db.add(account)
+        db.commit()
+        account_id = account.id
+
+        request = SimpleNamespace(
+            state=SimpleNamespace(user_id=str(account_id))
+        )
+        result = await profile.get_user_profile(request, db=db)
+
+    assert result is None
 
 
 def test_meal_type_enum_values():

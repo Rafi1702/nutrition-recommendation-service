@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from nutrition_recommendation.service.dto import FoodListResponseDto
 from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import get_db
 from nutrition_recommendation.storage.models import FoodEntity
@@ -8,7 +9,7 @@ from nutrition_recommendation.storage.models import FoodEntity
 router = APIRouter()
 
 
-@router.get("/")
+@router.get("/", response_model=FoodListResponseDto)
 @async_error_handler
 async def get_foods(
     db: Session = Depends(get_db),

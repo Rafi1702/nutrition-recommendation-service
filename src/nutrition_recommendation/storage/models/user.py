@@ -123,3 +123,14 @@ class UserProfileEntity(Base):
         if bmr is None:
             return None
         return round(bmr * self.get_activity_multiplier(), 2)
+
+    def get_daily_calorie_distribution(self) -> dict[str, float | None]:
+        """Return the recommended daily calorie distribution for breakfast, lunch, and dinner."""
+        tdee = self.get_tdee()
+        if tdee is None:
+            return {"breakfast": None, "lunch": None, "dinner": None}
+        return {
+            "breakfast": round(tdee * 0.25, 2),
+            "lunch": round(tdee * 0.35, 2),
+            "dinner": round(tdee * 0.40, 2),
+        }
