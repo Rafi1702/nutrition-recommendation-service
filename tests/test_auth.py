@@ -48,8 +48,8 @@ def auth_db_session(monkeypatch):
 async def test_signup_hashes_password_and_persists_account(auth_db_session):
     result = await auth_module.signUp(AccountRequestDto(username="alice", password="very-secret"), db=auth_db_session())
 
-    assert result["message"] == "User created successfully"
-    assert result["user"]["username"] == "alice"
+    assert result.message == "User created successfully"
+    assert result.data.user.username == "alice"
 
     with auth_db_session() as session:
         account = session.query(AccountEntity).filter(AccountEntity.username == "alice").one()
@@ -64,9 +64,10 @@ async def test_signin_verifies_password_and_returns_token(auth_db_session):
 
     result = await auth_module.signIn(AccountRequestDto(username="bob", password="p@ssword123"), db=auth_db_session())
 
-    assert result["token_type"] == "bearer"
-    assert result["access_token"]
-    assert result["refresh_token"]
+    assert result.message == "Signed in successfully"
+    assert result.data.token_type == "bearer"
+    assert result.data.access_token
+    assert result.data.refresh_token
 
     with pytest.raises(HTTPException, match="Invalid username or password"):
         await auth_module.signIn(AccountRequestDto(username="bob", password="wrong-password"), db=auth_db_session())
@@ -87,11 +88,13 @@ async def test_signin_replaces_existing_refresh_session_and_signup_creates_none(
         sessions = session.query(UserSessionEntity).all()
         assert len(sessions) == 1
         assert sessions[0].refresh_token_hash == auth_module._token_fingerprint(
-            second_signin["refresh_token"]
+            second_signin.data.refresh_token
         )
 
     with pytest.raises(HTTPException, match="Invalid or revoked refresh token"):
-        await auth_module.refresh_access_token(first_signin["refresh_token"], db=auth_db_session())
+        await auth_module.refresh_access_token(
+            first_signin.data.refresh_token, db=auth_db_session()
+        )
 
 
 def test_token_endpoint_is_registered():
@@ -120,15 +123,21 @@ async def test_refresh_rotates_and_revokes_used_token(auth_db_session):
         AccountRequestDto(username="carol", password="p@ssword123"), db=auth_db_session()
     )
 
-    refreshed = await auth_module.refresh_access_token(signin_result["refresh_token"], db=auth_db_session())
-    assert refreshed["access_token"]
-    assert refreshed["refresh_token"] != signin_result["refresh_token"]
+    refreshed = await auth_module.refresh_access_token(
+        signin_result.data.refresh_token, db=auth_db_session()
+    )
+    assert refreshed.data.access_token
+    assert refreshed.data.refresh_token != signin_result.data.refresh_token
     with pytest.raises(HTTPException) as error:
-        await auth_module.refresh_access_token(signin_result["refresh_token"], db=auth_db_session())
+        await auth_module.refresh_access_token(
+            signin_result.data.refresh_token, db=auth_db_session()
+        )
     assert error.value.status_code == 401
 
-    rotated = await auth_module.refresh_access_token(refreshed["refresh_token"], db=auth_db_session())
-    assert rotated["access_token"]
+    rotated = await auth_module.refresh_access_token(
+        refreshed.data.refresh_token, db=auth_db_session()
+    )
+    assert rotated.data.access_token
 
 
 @pytest.mark.asyncio
@@ -140,9 +149,62 @@ async def test_refresh_endpoint_accepts_refresh_token_in_json_body(auth_db_sessi
     with TestClient(app) as client:
         response = client.post(
             "/auth/refresh_token",
-            json={"refresh_token": signin_result["refresh_token"]},
+            json={"refresh_token": signin_result.data.refresh_token},
         )
 
     assert response.status_code == 200
-    assert response.json()["access_token"]
-    assert response.json()["refresh_token"] != signin_result["refresh_token"]
+    assert response.json()["message"] == "Access token refreshed successfully"
+    assert response.json()["data"]["access_token"]
+    assert response.json()["data"]["refresh_token"] != signin_result.data.refresh_token
+
+
+def test_auth_http_errors_use_standard_response_shape(auth_db_session):
+    with TestClient(app) as client:
+        response = client.post(
+            "/auth/sign_in",
+            json={"username": "missing", "password": "invalid"},
+        )
+
+    assert response.status_code == 401
+    assert response.json() == {
+        "message": "Invalid username or password",
+        "data": None,
+    }
+
+
+def test_auth_validation_errors_use_standard_response_shape(auth_db_session):
+    with TestClient(app) as client:
+        response = client.post("/auth/refresh_token", json={})
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "message": "Request validation failed",
+        "data": None,
+    }
+
+
+def test_auth_middleware_errors_use_standard_response_shape():
+    with TestClient(app) as client:
+        response = client.get("/foods")
+
+    assert response.status_code == 401
+    assert response.json() == {"message": "Not authenticated", "data": None}
+
+
+@pytest.mark.asyncio
+async def test_foods_endpoint_uses_standard_response_shape(auth_db_session, monkeypatch):
+    credentials = AccountRequestDto(username="foods-user", password="test-password")
+    await auth_module.signUp(credentials, db=auth_db_session())
+    signin = await auth_module.signIn(credentials, db=auth_db_session())
+    monkeypatch.setenv("ACCESS_TOKEN", "test-access-secret-that-is-at-least-32-bytes")
+
+    with TestClient(app) as client:
+        response = client.get(
+            "/foods/",
+            headers={"Authorization": f"Bearer {signin.data.access_token}"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["message"] == "Foods retrieved successfully"
+    assert set(response.json()) == {"message", "data"}
+    assert set(response.json()["data"]) == {"items", "next_cursor", "has_more"}

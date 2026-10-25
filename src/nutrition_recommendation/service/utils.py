@@ -33,11 +33,8 @@ class ErrorResponse[R]:
     message: str
     code: str
 
-    def to_dict(self) -> dict[str, R]:
+    def to_dict(self) -> dict[str, str | R]:
         return {
-            "error": {
-                "code": self.code,
-                "message": self.message,
-                "details": self.detail,
-            }
-        }       
+            "message": self.message,
+            "data": self.detail,
+        }

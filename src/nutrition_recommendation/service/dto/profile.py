@@ -1,7 +1,9 @@
 from pydantic import BaseModel, ConfigDict
 
+from .response import ResponseDto
 
-class UserProfileResponseDto(BaseModel):
+
+class UserProfileDataDto(BaseModel):
     id: int
     user_id: int
     username: str
@@ -11,6 +13,8 @@ class UserProfileResponseDto(BaseModel):
     height: float | None
     activity: str
     bmi: float | None
+    bmr: float | None
+    needs: dict[str, float | None]
 
 
 class UserProfileUpdateDto(BaseModel):
@@ -23,13 +27,20 @@ class UserProfileUpdateDto(BaseModel):
     activity: str | None = None
 
 
-class UserProfileUpdatedResponseDto(BaseModel):
-    message: str
-    profile: UserProfileResponseDto
+class UserProfileResponseDto(ResponseDto[UserProfileDataDto]):
+    data: UserProfileDataDto | None
 
 
-class DailyTotalConsumptionResponseDto(BaseModel):
+class UserProfileUpdatedResponseDto(ResponseDto[UserProfileDataDto]):
+    data: UserProfileDataDto
+
+
+class DailyTotalConsumptionDataDto(BaseModel):
     user_id: int
     breakfast_total: float | int | None
     lunch_total: float | int | None
     dinner_total: float | int | None
+
+
+class DailyTotalConsumptionResponseDto(ResponseDto[DailyTotalConsumptionDataDto]):
+    data: DailyTotalConsumptionDataDto

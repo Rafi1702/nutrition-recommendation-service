@@ -9,7 +9,8 @@ from starlette.responses import JSONResponse, Response
 class JWTAuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         path = request.url.path
-        if path == "/auth" or path.startswith("/auth/"):
+        EXCLUDED_PATHS = ("/docs", "/redoc", "/openapi.json", "/auth")
+        if path in EXCLUDED_PATHS or path.startswith(EXCLUDED_PATHS):
             return await call_next(request)
 
         authorization = request.headers.get("Authorization", "")
@@ -19,7 +20,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         if scheme.lower() != "bearer" or not access_token:
             return JSONResponse(
                 status_code=401,
-                content={"detail": "Not authenticated"},
+                content={"message": "Not authenticated", "data": None},
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
@@ -27,7 +28,10 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         if not secret:
             return JSONResponse(
                 status_code=500,
-                content={"detail": "Access token signing key is not configured"},
+                content={
+                    "message": "Access token signing key is not configured",
+                    "data": None,
+                },
             )
 
         try:
@@ -35,7 +39,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         except jwt.InvalidTokenError:
             return JSONResponse(
                 status_code=401,
-                content={"detail": "Invalid or expired access token"},
+                content={"message": "Invalid or expired access token", "data": None},
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
@@ -43,7 +47,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         if not isinstance(subject, str) or not subject:
             return JSONResponse(
                 status_code=401,
-                content={"detail": "Invalid access token subject"},
+                content={"message": "Invalid access token subject", "data": None},
                 headers={"WWW-Authenticate": "Bearer"},
             )
 

@@ -3,6 +3,8 @@ from pydantic import BaseModel, ConfigDict
 from nutrition_recommendation.service.dto.food import FoodResponseDto
 from nutrition_recommendation.storage.models.consume import MealType
 
+from .response import ResponseDto
+
 
 class ConsumeRequestDto(BaseModel):
     user_id: int
@@ -19,15 +21,22 @@ class ConsumeLogDto(BaseModel):
     meal_type: MealType
 
 
-class ConsumeLogsResponseDto(BaseModel):
+class ConsumeLogsDataDto(BaseModel):
     items: list[ConsumeLogDto]
 
 
-class ConsumeLogsPageResponseDto(ConsumeLogsResponseDto):
+class ConsumeLogsPageDataDto(ConsumeLogsDataDto):
     next_cursor: int | None
     has_more: bool
 
 
-class ConsumeCreatedResponseDto(BaseModel):
-    message: str
+class ConsumeLogsResponseDto(ResponseDto[ConsumeLogsDataDto]):
+    data: ConsumeLogsDataDto
+
+
+class ConsumeLogsPageResponseDto(ResponseDto[ConsumeLogsPageDataDto]):
+    data: ConsumeLogsPageDataDto
+
+
+class ConsumeCreatedResponseDto(ResponseDto[ConsumeLogDto]):
     data: ConsumeLogDto

@@ -14,6 +14,7 @@ from .profile import (
     UserProfileUpdatedResponseDto,
     UserProfileUpdateDto,
 )
+from .response import ResponseDto
 
 __all__ = [
     "AccountRequestDto",
@@ -31,4 +32,5 @@ __all__ = [
     "UserProfileResponseDto",
     "UserProfileUpdatedResponseDto",
     "UserProfileUpdateDto",
+    "ResponseDto",
 ]

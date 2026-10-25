@@ -40,6 +40,7 @@ class FoodEntity(Base):
   carbs: Mapped[float] = mapped_column(Float, nullable=False)
   protein: Mapped[float] = mapped_column(Float, nullable=False)
   fat: Mapped[float] = mapped_column(Float, nullable=False)
+  fibre: Mapped[float] = mapped_column(Float, nullable=True)
   total_calories: Mapped[int] = mapped_column(Integer, nullable=False)
   water: Mapped[float] = mapped_column(Float, nullable=False)
   group_id: Mapped[int] = mapped_column(

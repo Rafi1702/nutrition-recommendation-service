@@ -11,11 +11,12 @@ from nutrition_recommendation.storage.models.food import FoodEntity, FoodGroupEn
 
 DRIVER_COUNT = 3
 MAXIMUM_WAITING_TIME = 5
+REQUIRED_MACRO_NUTRITION_COUNT = 5
 
 def find_element():
     raise NotImplementedError("")
 
-def insert_food_safely(name: str, carbs: float, protein: float, fat: float, water:float, energy: int ,group_name: str, type_name: str):
+def insert_food_safely(name: str, carbs: float, fibre: float, protein: float, fat: float, water:float, energy: int ,group_name: str, type_name: str):
     with SessionLocal() as session:
         try:
             with session.begin():
@@ -40,6 +41,7 @@ def insert_food_safely(name: str, carbs: float, protein: float, fat: float, wate
                 new_food = FoodEntity(
                     name=name,
                     carbs=carbs,
+                    fibre=fibre,
                     protein=protein,
                     water=water,
                     fat=fat,
@@ -62,10 +64,38 @@ def insert_food_safely(name: str, carbs: float, protein: float, fat: float, wate
             print(f"An unexpected error occurred: {e}")
             raise
 
+def get_foods(session, limit: int = 10, offset: int = 0):
+    """Retrieve a list of food items with pagination."""
+    return session.query(FoodEntity).order_by(FoodEntity.id).offset(offset).limit(limit).all()
 
-def open_browser(driver: WebDriver, action: Callable[[WebDriver], None]):
-        driver.get("")
-    
+
+def update_food_fibre_safely(food_id: int, fibre_value: float):
+    with SessionLocal() as session:
+        try:
+            with session.begin():
+                # 1. Retrieve the food item by ID
+                food_item = session.query(FoodEntity).filter_by(id=food_id).first()
+                if not food_item:
+                    raise ValueError(f"Food item with ID '{food_id}' not found in the database!")
+
+                # 2. Update the fibre value
+                food_item.fibre = fibre_value
+            
+            print(f"Successfully updated fibre for food item ID {food_id} to {fibre_value}g")
+            return food_item
+
+        except IntegrityError as e:
+            print(f"Concurrency conflict detected while updating fibre for food ID '{food_id}': {e}")
+            return None
+        except ValueError as e:
+            print(f"Validation failed: {e}")
+            return None
+        except Exception as e:
+            print(f"An unexpected error occurred: {e}")
+            raise
+
+def open_browser(driver: WebDriver, action: Callable[[WebDriver], None]):    
+        driver.get("https://www.panganku.org/id-ID/semua_nutrisi")
         isLoaded = WebDriverWait(driver, MAXIMUM_WAITING_TIME).until(
             lambda d: d.execute_script("return document.readyState") == "complete"
         )
@@ -89,10 +119,12 @@ def get_food_details(driver: WebDriver, loop_range: tuple[int, int]):
 
         for i in range(*loop_range):
             row = driver.find_element(By.XPATH, f"//table[@id='data']//tbody/tr[{i + 1}]")
-            time.sleep(3)
+            # time.sleep(3)
             row.click()
             food_details(driver)
-            time.sleep(5)
+            # add_fibre_to_foods(driver, food_id=i+1)
+            
+            # time.sleep(5)
             driver.back()
 
         print(f"DRIVER released: {int(time.time() * 1000)}")
@@ -129,7 +161,7 @@ def food_details(driver: WebDriver):
     Water (gram), Energy (Kal), Protein (gram), Fat (gram), Carbs (gram), Ash (gram)
     '''
     macro_values = []
-    for i in range (tkpi_rows_length):
+    for i in range (REQUIRED_MACRO_NUTRITION_COUNT):
         '''
         TODO: get element 
         '''
@@ -159,12 +191,15 @@ def food_details(driver: WebDriver):
             Macro name: Protein, Macro value: 23.7g
             Macro name: Lemak, Macro value: 37.0g
             Macro name: Karbohidrat, Macro value: 21.3g
-            Macro name: Abu, Macro value: 6.4g
+            Macro name: Serat, Macro value: 0.0g
+            Macro name: Abu, Macro value: 6.4g IGNORED
         '''
-            
+
+    
     insert_food_safely(
         name=driver.find_element(By.XPATH, food_name_path).text,
         carbs= macro_values[4][1],
+        fibre=add_fibre_to_foods(driver) or 0.0,
         protein= macro_values[2][1],
         fat= macro_values[3][1],
         water= macro_values[0][1],  
@@ -172,6 +207,28 @@ def food_details(driver: WebDriver):
         group_name=driver.find_element(By.XPATH, food_group_path).text,
         type_name=driver.find_element(By.XPATH, food_type_path).text
     )
+def add_fibre_to_foods(driver: WebDriver) -> float | None:
+        WebDriverWait(driver, MAXIMUM_WAITING_TIME).until(
+            EC.presence_of_all_elements_located((By.XPATH, "//*[@id='print-area']/div[1]/section/div/div[2]/div/div[2]/table/tbody/tr"))   
+        )
+
+        fiber_value = '//*[@id="showtkpi"]/tbody/tr[6]/td[2]'
+        try:
+            fiber_element = driver.find_element(By.XPATH, fiber_value)
+            fiber_text = fiber_element.text.split()[1]  # Assuming the format is "Fibre 5.0g"
+            if fiber_text == "-":
+                fiber_value_float = 0.0
+            else:
+                fiber_value_float = float(fiber_text)
+
+            return fiber_value_float
+
+        except NoSuchElementException:
+            print("Fiber element not found")
+            return None
+
+
+    
 
 def navigate_to_search_page(driver: WebDriver, loop_range: tuple[int,int]):
     print(f"entering SEARCH: {int(time.time() * 1000)}")

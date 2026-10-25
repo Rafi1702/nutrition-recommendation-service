@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.security import HTTPBearer
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -7,6 +8,10 @@ from nutrition_recommendation.service.dto import (
     UserProfileResponseDto,
     UserProfileUpdatedResponseDto,
     UserProfileUpdateDto,
+)
+from nutrition_recommendation.service.dto.profile import (
+    DailyTotalConsumptionDataDto,
+    UserProfileDataDto,
 )
 from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import get_db
@@ -17,6 +22,8 @@ from nutrition_recommendation.storage.models import (
     MealType,
     UserProfileEntity,
 )
+
+security = HTTPBearer()
 
 
 router = APIRouter()
@@ -33,27 +40,32 @@ def check_user_profile_exists(session, account_id: int):
     return user_profile
 
 
-def _profile_to_dict(
+def _profile_to_dto(
     user_profile: UserProfileEntity,
-) -> dict[str, int | float | str | None]:
-    return {
-        "id": user_profile.id,
-        "user_id": user_profile.account_id,
-        "username": user_profile.account.username,
-        "age": user_profile.age,
-        "gender": user_profile.gender,
-        "weight": user_profile.weight,
-        "height": user_profile.height,
-        "activity": user_profile.activity,
-        "bmi": user_profile.get_bmi(),
-    }
+) -> UserProfileDataDto:
+    return UserProfileDataDto(
+        id=user_profile.id,
+        user_id=user_profile.account_id,
+        username=user_profile.account.username,
+        age=user_profile.get_age(),
+        gender=user_profile.gender,
+        weight=user_profile.weight,
+        height=user_profile.height,
+        activity=user_profile.activity,
+        bmi=user_profile.get_bmi(),
+        bmr=user_profile.get_bmr(),
+        needs=user_profile.get_daily_calorie_distribution(),
+    )
 
 @router.get(
     "/profile/daily-total-consumption",
     response_model=DailyTotalConsumptionResponseDto,
+    dependencies=[Depends(security)]
 )
 @async_error_handler
-async def get_daily_total_consumption(request: Request, db: Session = Depends(get_db)):
+async def get_daily_total_consumption(
+    request: Request, db: Session = Depends(get_db)
+) -> DailyTotalConsumptionResponseDto:
     account_id = int(request.state.user_id)
     user_profile = check_user_profile_exists(db, account_id)
 
@@ -64,31 +76,27 @@ async def get_daily_total_consumption(request: Request, db: Session = Depends(ge
         .group_by(ConsumeEntity.meal_type)
         .all()
     )
-    daily_total_consumption = {
-        "breakfast_total": 0,
-        "lunch_total": 0,
-        "dinner_total": 0,
-    }
-    total_fields = {
-        MealType.BREAKFAST: "breakfast_total",
-        MealType.LUNCH: "lunch_total",
-        MealType.DINNER: "dinner_total",
-    }
+    meal_totals = {MealType.BREAKFAST: 0, MealType.LUNCH: 0, MealType.DINNER: 0}
     for meal_type, total_calories in totals_by_meal:
-        daily_total_consumption[total_fields[meal_type]] = total_calories
+        meal_totals[meal_type] = total_calories
 
-    return {
-        "user_id": user_profile.account_id,
-        **daily_total_consumption,
-    }
+    return DailyTotalConsumptionResponseDto(
+        message="Daily consumption retrieved successfully",
+        data=DailyTotalConsumptionDataDto(
+            user_id=user_profile.account_id,
+            breakfast_total=meal_totals[MealType.BREAKFAST],
+            lunch_total=meal_totals[MealType.LUNCH],
+            dinner_total=meal_totals[MealType.DINNER],
+        ),
+    )
 
 
-@router.get("/profile", response_model=UserProfileResponseDto | None)
+@router.get("/profile", response_model=UserProfileResponseDto)
 @async_error_handler
 async def get_user_profile(
     request: Request,
     db: Session = Depends(get_db),
-) -> dict[str, int | float | str | None] | None:
+) -> UserProfileResponseDto:
     account_id = int(request.state.user_id)
     print(f"Fetching user profile for account_id: {account_id}")
     user_profile = (
@@ -97,8 +105,13 @@ async def get_user_profile(
         .first()
     )
     if user_profile is None:
-        return None
-    return _profile_to_dict(user_profile)
+        return UserProfileResponseDto(message="User profile not found", data=None)
+
+    print(f"Retrieved user profile: {user_profile.to_dict()}")
+    return UserProfileResponseDto(
+        message="User profile retrieved successfully",
+        data=_profile_to_dto(user_profile),
+    )
 
 
 
@@ -108,7 +121,7 @@ async def update_user_profile(
     request: Request,
     updated_profile: UserProfileUpdateDto,
     db: Session = Depends(get_db),
-):
+) -> UserProfileUpdatedResponseDto:
     account_id = int(request.state.user_id)
     user_profile = check_user_profile_exists(db, account_id)
 
@@ -135,7 +148,7 @@ async def update_user_profile(
             setattr(user_profile, key, value)
 
     db.commit()
-    return {
-        "message": "User profile updated successfully",
-        "profile": _profile_to_dict(user_profile),
-    }
+    return UserProfileUpdatedResponseDto(
+        message="User profile updated successfully",
+        data=_profile_to_dto(user_profile),
+    )

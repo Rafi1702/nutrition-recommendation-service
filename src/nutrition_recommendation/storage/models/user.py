@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import enum
-from typing import TYPE_CHECKING
-
-from sqlalchemy import Float, ForeignKey, Integer, String
+from typing import TYPE_CHECKING, Optional
+from datetime import datetime
+from sqlalchemy import Float, ForeignKey, Integer, String, DateTime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from nutrition_recommendation.storage.db import Base
 
@@ -27,7 +27,7 @@ class UserProfileEntity(Base):
     __tablename__ = "user_profile"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    age: Mapped[int] = mapped_column(Integer, nullable=False)
+    birth: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     gender: Mapped[str] = mapped_column(String, nullable=False)
     weight: Mapped[int] = mapped_column(Integer, nullable=False)
     height: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -47,7 +47,7 @@ class UserProfileEntity(Base):
 
     def __repr__(self):
         return (
-            f"<UserProfileEntity(id={self.id}, user_id={self.user_id}, age={self.age}, "
+            f"<UserProfileEntity(id={self.id}, user_id={self.user_id}, birth={self.birth}, "
             f"gender={self.gender}, weight={self.weight}, account_id={self.account_id})>"
         )
 
@@ -55,12 +55,14 @@ class UserProfileEntity(Base):
         return {
             "id": self.id,
             "user_id": self.account_id,
-            "age": self.age,
+            "age": self.get_age(),
             "gender": self.gender,
             "weight": self.weight,
             "height": self.height,
             "activity": self.activity or ActivityLevel.SEDENTARY.value,
             "bmi": self.get_bmi(),
+            "bmr": self.get_bmr(),
+            "needs": self.get_daily_calorie_distribution(),
         }
 
     def get_bmi(self) -> float | None:
@@ -134,3 +136,13 @@ class UserProfileEntity(Base):
             "lunch": round(tdee * 0.35, 2),
             "dinner": round(tdee * 0.40, 2),
         }
+
+    def get_age(self) -> int:
+        """Calculate age based on the birth date."""
+        today = datetime.today()
+        age = today.year - self.birth.year
+        if (today.month, today.day) < (self.birth.month, self.birth.day):
+            age -= 1
+        return age
+
+

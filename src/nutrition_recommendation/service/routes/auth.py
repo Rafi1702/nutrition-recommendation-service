@@ -13,6 +13,11 @@ from nutrition_recommendation.service.dto import (
     AuthTokenResponseDto,
     SignUpResponseDto,
 )
+from nutrition_recommendation.service.dto.account import (
+    AccountSummaryDto,
+    AuthTokenDataDto,
+    SignUpDataDto,
+)
 from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import get_db
 from nutrition_recommendation.storage.models import AccountEntity, UserSessionEntity
@@ -77,7 +82,9 @@ def _store_refresh_token(
 
 @router.post("/sign_up", response_model=SignUpResponseDto)
 @async_error_handler
-async def signUp(account: AccountRequestDto, db: Session = Depends(get_db)):
+async def signUp(
+    account: AccountRequestDto, db: Session = Depends(get_db)
+) -> SignUpResponseDto:
     with db as session:
         existing_account = (
             session.query(AccountEntity)
@@ -98,17 +105,19 @@ async def signUp(account: AccountRequestDto, db: Session = Depends(get_db)):
         session.commit()
         session.refresh(db_account)
 
-        return {
-            "message": "User created successfully",
-            "user": {"id": db_account.id, "username": db_account.username},
-        }
+        return SignUpResponseDto(
+            message="User created successfully",
+            data=SignUpDataDto(
+                user=AccountSummaryDto(id=db_account.id, username=db_account.username)
+            ),
+        )
 
 @router.post("/refresh_token", response_model=AuthTokenResponseDto)
 @async_error_handler
 async def refresh_access_token(
     refresh_token: str = Body(..., embed=True),
     db: Session = Depends(get_db),
-):
+) -> AuthTokenResponseDto:
     try:
         refresh_config = token["refresh_token"]
         if not refresh_config["value"]:
@@ -180,13 +189,16 @@ async def refresh_access_token(
             )
             session.commit()
 
-        return {
-            "access_token": encoded_access_token,
-            "token_type": "bearer",
-            "expires_at": access_expires_at.isoformat(),
-            "refresh_token": encoded_refresh_token,
-            "refresh_expires_at": refresh_expires_at.isoformat(),
-        }
+        return AuthTokenResponseDto(
+            message="Access token refreshed successfully",
+            data=AuthTokenDataDto(
+                access_token=encoded_access_token,
+                token_type="bearer",
+                expires_at=access_expires_at.isoformat(),
+                refresh_token=encoded_refresh_token,
+                refresh_expires_at=refresh_expires_at.isoformat(),
+            ),
+        )
 
     except jwt.ExpiredSignatureError:
         raise HTTPException(
@@ -201,7 +213,9 @@ async def refresh_access_token(
 
 @router.post("/sign_in", response_model=AuthTokenResponseDto)
 @async_error_handler
-async def signIn(account: AccountRequestDto, db: Session = Depends(get_db)):
+async def signIn(
+    account: AccountRequestDto, db: Session = Depends(get_db)
+) -> AuthTokenResponseDto:
     with db as session:
         db_account = (
             session.query(AccountEntity)
@@ -247,12 +261,15 @@ async def signIn(account: AccountRequestDto, db: Session = Depends(get_db)):
         )
         session.commit()
 
-        return {
-            "access_token": encoded_access_token,
-            "token_type": "bearer",
-            "expires_at": access_expires_at.isoformat(),
-            "refresh_token": encoded_refresh_token,
-            "refresh_expires_at": refresh_expires_at.isoformat(),
-        }
+        return AuthTokenResponseDto(
+            message="Signed in successfully",
+            data=AuthTokenDataDto(
+                access_token=encoded_access_token,
+                token_type="bearer",
+                expires_at=access_expires_at.isoformat(),
+                refresh_token=encoded_refresh_token,
+                refresh_expires_at=refresh_expires_at.isoformat(),
+            ),
+        )
 
     

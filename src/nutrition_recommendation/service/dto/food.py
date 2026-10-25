@@ -1,5 +1,7 @@
 from pydantic import BaseModel, ConfigDict
 
+from .response import ResponseDto
+
 
 class FoodResponseDto(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -15,7 +17,11 @@ class FoodResponseDto(BaseModel):
     type_id: int
 
 
-class FoodListResponseDto(BaseModel):
+class FoodListDataDto(BaseModel):
     items: list[FoodResponseDto]
     next_cursor: int | None
     has_more: bool
+
+
+class FoodListResponseDto(ResponseDto[FoodListDataDto]):
+    data: FoodListDataDto

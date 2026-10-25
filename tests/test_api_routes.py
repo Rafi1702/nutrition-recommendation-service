@@ -50,14 +50,14 @@ async def test_foods_use_id_cursor_pagination(api_db_session):
     with api_db_session() as db:
         first_page = await foods.get_foods(db=db, cursor=None, limit=2)
         second_page = await foods.get_foods(
-            db=db, cursor=first_page["next_cursor"], limit=2
+            db=db, cursor=first_page.data.next_cursor, limit=2
         )
 
-    assert [food["id"] for food in first_page["items"]] == [1, 2]
-    assert first_page["has_more"] is True
-    assert [food["id"] for food in second_page["items"]] == [3, 4]
-    assert second_page["has_more"] is False
-    assert second_page["next_cursor"] is None
+    assert [food.id for food in first_page.data.items] == [1, 2]
+    assert first_page.data.has_more is True
+    assert [food.id for food in second_page.data.items] == [3, 4]
+    assert second_page.data.has_more is False
+    assert second_page.data.next_cursor is None
 
 
 @pytest.mark.asyncio
@@ -102,11 +102,11 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
         filtered_second_page = await consume.filter_consume_logs(
             db=db,
             meal_type=MealType.BREAKFAST,
-            cursor=filtered_first_page["next_cursor"],
+            cursor=filtered_first_page.data.next_cursor,
             limit=2,
         )
 
-    assert result["data"]["food"] == {
+    assert result.data.food.model_dump(mode="json") == {
         "id": 3,
         "name": "Food 3",
         "carbs": 1,
@@ -117,19 +117,20 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
         "group_id": 1,
         "type_id": 1,
     }
-    assert result["data"]["meal_type"] == MealType.BREAKFAST.value
-    assert [log["id"] for log in logs["items"]] == [1, 2, 3, 4, 5]
-    assert [log["id"] for log in breakfast_logs["items"]] == [1, 2, 4, 5]
-    assert "next_cursor" not in logs
-    assert "has_more" not in logs
-    assert [log["food"]["id"] for log in filtered_first_page["items"]] == [1, 4]
-    assert filtered_first_page["has_more"] is True
-    assert [log["food"]["id"] for log in filtered_second_page["items"]] == [5, 3]
-    assert filtered_second_page["has_more"] is False
-    assert filtered_second_page["next_cursor"] is None
+    assert result.data.meal_type == MealType.BREAKFAST
+    assert [log.id for log in logs.data.items] == [1, 2, 3, 4, 5]
+    assert [log.id for log in breakfast_logs.data.items] == [1, 2, 4, 5]
+    assert not hasattr(logs.data, "next_cursor")
+    assert not hasattr(logs.data, "has_more")
+    assert [log.food.id for log in filtered_first_page.data.items] == [1, 4]
+    assert filtered_first_page.data.has_more is True
+    assert [log.food.id for log in filtered_second_page.data.items] == [5, 3]
+    assert filtered_second_page.data.has_more is False
+    assert filtered_second_page.data.next_cursor is None
     assert all(
-        log["meal_type"] == MealType.BREAKFAST.value
-        for log in filtered_first_page["items"] + filtered_second_page["items"]
+        log.meal_type == MealType.BREAKFAST
+        for log in filtered_first_page.data.items
+        + filtered_second_page.data.items
     )
 
 
@@ -167,9 +168,9 @@ async def test_consume_logs_only_return_authenticated_users_records(api_db_sessi
         )
         current_user_logs = await consume.get_user_consume_logs(request, db=db)
 
-    assert [log["user_id"] for log in all_logs["items"]] == [1, 2, 1]
-    assert [log["user_id"] for log in filtered_logs["items"]] == [1, 2, 1]
-    assert [log["user_id"] for log in current_user_logs["items"]] == [1, 1]
+    assert [log.user_id for log in all_logs.data.items] == [1, 2, 1]
+    assert [log.user_id for log in filtered_logs.data.items] == [1, 2, 1]
+    assert [log.user_id for log in current_user_logs.data.items] == [1, 1]
 
 
 @pytest.mark.asyncio
@@ -239,12 +240,11 @@ async def test_daily_total_consumption_aggregates_current_profile_by_meal(api_db
     with api_db_session() as db:
         result = await profile.get_daily_total_consumption(request, db=db)
 
-    assert result == {
-        "user_id": current_account_id,
-        "breakfast_total": 100,
-        "lunch_total": 250,
-        "dinner_total": 0,
-    }
+    assert result.message == "Daily consumption retrieved successfully"
+    assert result.data.user_id == current_account_id
+    assert result.data.breakfast_total == 100
+    assert result.data.lunch_total == 250
+    assert result.data.dinner_total == 0
 
 
 @pytest.mark.asyncio
@@ -260,7 +260,8 @@ async def test_get_user_profile_returns_none_when_account_has_no_profile(api_db_
         )
         result = await profile.get_user_profile(request, db=db)
 
-    assert result is None
+    assert result.message == "User profile not found"
+    assert result.data is None
 
 
 def test_meal_type_enum_values():

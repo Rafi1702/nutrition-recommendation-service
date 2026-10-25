@@ -1,9 +1,45 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
 from nutrition_recommendation.service.middleware.jwt_auth import JWTAuthMiddleware
 from nutrition_recommendation.service.routes import auth, consume, foods, profile
 
 app = FastAPI(title="Nutrition Recommendation API", version="0.1.0")
 app.add_middleware(JWTAuthMiddleware)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(
+    request: Request, exc: StarletteHTTPException
+) -> JSONResponse:
+    message = exc.detail if isinstance(exc.detail, str) else "Request failed"
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"message": message, "data": None},
+        headers=exc.headers,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={"message": "Request validation failed", "data": None},
+    )
+
+
+@app.exception_handler(Exception)
+async def unexpected_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(
+        status_code=500,
+        content={"message": "An unexpected error occurred", "data": None},
+    )
+
+
 app.include_router(auth.router, prefix="/auth", tags=["Auth"])
 app.include_router(foods.router, prefix="/foods", tags=["Foods"])
 app.include_router(consume.router, prefix="/consume", tags=["Consume"])

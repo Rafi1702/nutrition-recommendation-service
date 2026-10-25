@@ -1,5 +1,7 @@
 from pydantic import BaseModel
 
+from .response import ResponseDto
+
 
 class AccountRequestDto(BaseModel):
     username: str
@@ -11,14 +13,21 @@ class AccountSummaryDto(BaseModel):
     username: str
 
 
-class SignUpResponseDto(BaseModel):
-    message: str
+class SignUpDataDto(BaseModel):
     user: AccountSummaryDto
 
 
-class AuthTokenResponseDto(BaseModel):
+class SignUpResponseDto(ResponseDto[SignUpDataDto]):
+    data: SignUpDataDto
+
+
+class AuthTokenDataDto(BaseModel):
     access_token: str
     token_type: str
     expires_at: str
     refresh_token: str
     refresh_expires_at: str
+
+
+class AuthTokenResponseDto(ResponseDto[AuthTokenDataDto]):
+    data: AuthTokenDataDto
