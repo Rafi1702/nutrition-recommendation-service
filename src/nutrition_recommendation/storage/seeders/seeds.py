@@ -6,10 +6,22 @@ from nutrition_recommendation.storage.models.account import AccountEntity
 from nutrition_recommendation.storage.models.consume import ConsumeEntity, MealType
 from nutrition_recommendation.storage.models.food import FoodEntity
 from nutrition_recommendation.storage.models.user import UserProfileEntity
+from nutrition_recommendation.storage.models.allergens import AllergensEntity
 
 CONSUME_MEAL_TYPES = (MealType.BREAKFAST, MealType.LUNCH, MealType.DINNER)
 CONSUMES_PER_MEAL = 10
 TEST_CONSUME_COUNT = len(CONSUME_MEAL_TYPES) * CONSUMES_PER_MEAL
+ALLERGEN_NAMES = (
+    "susu",
+    "telur",
+    "kacang tanah",
+    "kacang pohon",
+    "gandum",
+    "kedelai",
+    "ikan",
+    "kerang-kerangan",
+    "wijen",
+)
 
 def run_seeding_master():
   db = SessionLocal()
@@ -62,6 +74,31 @@ def run_seeding_master():
     print(f"Seeding master gagal: {e}")
   finally:
     db.close()
+
+
+def run_seeding_allergens() -> int:
+    db = SessionLocal()
+    try:
+      existing_names = {
+          name
+          for (name,) in db.query(AllergensEntity.name)
+          .filter(AllergensEntity.name.in_(ALLERGEN_NAMES))
+          .all()
+      }
+      missing_names = [
+          name for name in ALLERGEN_NAMES if name not in existing_names
+      ]
+      if not missing_names:
+          return 0
+
+      db.add_all(AllergensEntity(name=name) for name in missing_names)
+      db.commit()
+      return len(missing_names)
+    except Exception:
+      db.rollback()
+      raise
+    finally:
+      db.close()
 
 
 def run_seeding_test_consumes():
@@ -132,6 +169,7 @@ def run_seeding_test_consumes():
 if __name__ == "__main__":
   try:
     run_seeding_master()
+    run_seeding_allergens()
     run_seeding_test_consumes()
   except Exception as e:
     print(f"[Error]: {e}")

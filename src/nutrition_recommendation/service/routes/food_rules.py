@@ -1,4 +1,106 @@
-from typing import List, Dict, Set, Tuple
+from dataclasses import dataclass
+from math import sqrt
+from typing import Dict, List, Set, Tuple
+
+from nutrition_recommendation.storage.models.food import FoodEntity
+from nutrition_recommendation.storage.models.user import UserProfileEntity
+
+FOOD_NUTRIENT_REFERENCE_G = 100
+MACRO_CALORIE_RATIOS = (0.5, 0.2, 0.3)
+MACRO_CALORIES_PER_GRAM = (4, 4, 9)
+MEAL_TYPES = ("breakfast", "lunch", "dinner")
+RECOMMENDATIONS_PER_MEAL = 5
+
+
+@dataclass(frozen=True)
+class FoodPortionMatch:
+    food: FoodEntity
+    portion_g: float
+    similarity_score: float
+
+
+@dataclass(frozen=True)
+class MealPortionMatches:
+    target_calories: float
+    target_macros: tuple[float, float, float]
+    recommendations: list[FoodPortionMatch]
+
+
+class NutritionNeedsFoodRecommender:
+    """Scale foods to meal calorie needs and rank macro profiles by cosine similarity."""
+
+    def find_best_portions(
+        self,
+        foods: list[FoodEntity],
+        user_profile: UserProfileEntity,
+        meal_type: str,
+    ) -> MealPortionMatches:
+        if meal_type not in MEAL_TYPES:
+            raise ValueError(f"Unsupported meal type: {meal_type}")
+
+        target_calories = user_profile.get_daily_calorie_distribution()[meal_type]
+        if target_calories is None or target_calories <= 0:
+            raise ValueError(f"A positive calorie target is required for {meal_type}")
+
+        target_macros = self._macro_targets_for_calories(target_calories)
+        matches = []
+        for food in foods:
+            if food.total_calories <= 0:
+                continue
+
+            portion_g = (
+                target_calories
+                * FOOD_NUTRIENT_REFERENCE_G
+                / food.total_calories
+            )
+            quantified_macros = (
+                food.carbs * portion_g / FOOD_NUTRIENT_REFERENCE_G,
+                food.protein * portion_g / FOOD_NUTRIENT_REFERENCE_G,
+                food.fat * portion_g / FOOD_NUTRIENT_REFERENCE_G,
+            )
+            matches.append(
+                FoodPortionMatch(
+                    food=food,
+                    portion_g=portion_g,
+                    similarity_score=self._cosine_similarity(
+                        quantified_macros, target_macros
+                    ),
+                )
+            )
+
+        matches.sort(key=lambda match: (-match.similarity_score, match.food.id or 0))
+        return MealPortionMatches(
+            target_calories=target_calories,
+            target_macros=target_macros,
+            recommendations=matches[:RECOMMENDATIONS_PER_MEAL],
+        )
+
+    @staticmethod
+    def _macro_targets_for_calories(
+        target_calories: float,
+    ) -> tuple[float, float, float]:
+        return tuple(
+            target_calories * ratio / calories_per_gram
+            for ratio, calories_per_gram in zip(
+                MACRO_CALORIE_RATIOS, MACRO_CALORIES_PER_GRAM, strict=True
+            )
+        )
+
+    @staticmethod
+    def _cosine_similarity(
+        food_macros: tuple[float, float, float],
+        target_macros: tuple[float, float, float],
+    ) -> float:
+        food_magnitude = sqrt(sum(value**2 for value in food_macros))
+        target_magnitude = sqrt(sum(value**2 for value in target_macros))
+        if food_magnitude == 0 or target_magnitude == 0:
+            return 0.0
+        return sum(
+            food_value * target_value
+            for food_value, target_value in zip(
+                food_macros, target_macros, strict=True
+            )
+        ) / (food_magnitude * target_magnitude)
 
 class AllergenRuleEngine:
     def __init__(self):
@@ -36,18 +138,3 @@ class AllergenRuleEngine:
                 return False, f"Tidak aman: Teks komposisi menyebutkan '{allergen}'"
 
         return True, "Aman dikonsumsi"
-
-# Example usage
-engine = AllergenRuleEngine()
-
-user_allergens = ["dairy"] # User has a base allergen of dairy, which should expand to include its derivatives like whey, casein, etc.
-food_sample = {
-    "id": 101,
-    "name": "Whey Protein Shake",
-    "tags": ["protein", supplement], # The tags do not directly include "dairy", but the ingredients text does.
-    "ingredients_text": "isolate whey protein, cocoa, stevia"
-}
-
-is_safe, reason = engine.evaluate_food(food_sample, user_allergens)
-print(f"Hasil: {is_safe} ({reason})")
-# Expected output: Hasil: False (Tidak aman: Teks komposisi menyebutkan 'whey') 

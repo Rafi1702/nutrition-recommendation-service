@@ -1,5 +1,10 @@
 from .account import AccountRequestDto
 from .account import AccountSummaryDto, AuthTokenResponseDto, SignUpResponseDto
+from .allergens import (
+    AllergenResponseDto,
+    AllergensPageResponseDto,
+    AllergensResponseDto,
+)
 from .consume import (
     ConsumeCreatedResponseDto,
     ConsumeLogDto,
@@ -26,6 +31,9 @@ __all__ = [
     "AccountSummaryDto",
     "AuthTokenResponseDto",
     "SignUpResponseDto",
+    "AllergenResponseDto",
+    "AllergensPageResponseDto",
+    "AllergensResponseDto",
     "ConsumeCreatedResponseDto",
     "ConsumeLogDto",
     "ConsumeLogsPageResponseDto",

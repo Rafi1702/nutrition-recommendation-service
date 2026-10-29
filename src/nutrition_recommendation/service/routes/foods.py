@@ -1,5 +1,3 @@
-from math import sqrt
-
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
@@ -17,39 +15,16 @@ from nutrition_recommendation.service.dto.food import (
     QuantifiedFoodNutrientsDto,
 )
 from nutrition_recommendation.service.utils import async_error_handler
+from nutrition_recommendation.service.routes.food_rules import (
+    NutritionNeedsFoodRecommender,
+)
 from nutrition_recommendation.storage.db import get_db
 from nutrition_recommendation.storage.models import FoodEntity, UserProfileEntity
 
 router = APIRouter()
 
 MEAL_TYPES = ("breakfast", "lunch", "dinner")
-RECOMMENDATIONS_PER_MEAL = 5
 FOOD_NUTRIENT_REFERENCE_G = 100
-MACRO_CALORIE_RATIOS = (0.5, 0.2, 0.3)
-MACRO_CALORIES_PER_GRAM = (4, 4, 9)
-
-
-def _macro_targets_for_calories(target_calories: float) -> tuple[float, float, float]:
-    return tuple(
-        target_calories * ratio / calories_per_gram
-        for ratio, calories_per_gram in zip(
-            MACRO_CALORIE_RATIOS, MACRO_CALORIES_PER_GRAM, strict=True
-        )
-    )
-
-
-def _cosine_similarity(
-    food_macros: tuple[float, float, float],
-    target_macros: tuple[float, float, float],
-) -> float:
-    food_magnitude = sqrt(sum(value**2 for value in food_macros))
-    target_magnitude = sqrt(sum(value**2 for value in target_macros))
-    if food_magnitude == 0 or target_magnitude == 0:
-        return 0.0
-    return sum(
-        food_value * target_value
-        for food_value, target_value in zip(food_macros, target_macros, strict=True)
-    ) / (food_magnitude * target_magnitude)
 
 
 @router.get("/", response_model=FoodListResponseDto)
@@ -115,6 +90,7 @@ async def recommend_foods(
         )
 
     meals: list[MealFoodRecommendationDto] = []
+    recommender = NutritionNeedsFoodRecommender()
     for meal_type in MEAL_TYPES:
         target_calories = meal_needs[meal_type]
         if target_calories is None or target_calories <= 0:
@@ -123,26 +99,16 @@ async def recommend_foods(
                 detail=f"A positive calorie target is required for {meal_type}",
             )
 
-        target_macros = _macro_targets_for_calories(target_calories)
-        foods_by_similarity = []
-        for food in foods:
-            portion_g = (
-                target_calories
-                * FOOD_NUTRIENT_REFERENCE_G
-                / food.total_calories
-            )
-            quantified_macros = (
-                food.carbs * portion_g / FOOD_NUTRIENT_REFERENCE_G,
-                food.protein * portion_g / FOOD_NUTRIENT_REFERENCE_G,
-                food.fat * portion_g / FOOD_NUTRIENT_REFERENCE_G,
-            )
-            similarity = _cosine_similarity(quantified_macros, target_macros)
-            foods_by_similarity.append((food, portion_g, similarity))
-        foods_by_similarity.sort(key=lambda item: (-item[2], item[0].id))
-        foods_by_similarity = foods_by_similarity[:RECOMMENDATIONS_PER_MEAL]
+        meal_matches = recommender.find_best_portions(
+            foods=foods,
+            user_profile=user_profile,
+            meal_type=meal_type,
+        )
 
         recommended_foods: list[FoodPortionRecommendationDto] = []
-        for food, portion_g, similarity in foods_by_similarity:
+        for match in meal_matches.recommendations:
+            food = match.food
+            portion_g = match.portion_g
             recommended_foods.append(
                 FoodPortionRecommendationDto(
                     food=FoodResponseDto.model_validate(food),
@@ -153,7 +119,7 @@ async def recommend_foods(
                         / FOOD_NUTRIENT_REFERENCE_G,
                         2,
                     ),
-                    similarity_score=round(similarity, 4),
+                    similarity_score=round(match.similarity_score, 4),
                     nutrients=QuantifiedFoodNutrientsDto(
                         carbs_g=round(
                             food.carbs * portion_g / FOOD_NUTRIENT_REFERENCE_G, 2
@@ -183,9 +149,9 @@ async def recommend_foods(
                 meal_type=meal_type,
                 target_calories=target_calories,
                 target_macros=MealMacroTargetsDto(
-                    carbs_g=round(target_macros[0], 2),
-                    protein_g=round(target_macros[1], 2),
-                    fat_g=round(target_macros[2], 2),
+                    carbs_g=round(meal_matches.target_macros[0], 2),
+                    protein_g=round(meal_matches.target_macros[1], 2),
+                    fat_g=round(meal_matches.target_macros[2], 2),
                 ),
                 recommended_foods=recommended_foods,
             )

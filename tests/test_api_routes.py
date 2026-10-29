@@ -9,11 +9,15 @@ from sqlalchemy.orm import sessionmaker
 from nutrition_recommendation.service.dto.consume import (
     ConsumeRequestDto,
 )
-from nutrition_recommendation.service.routes import consume, foods, profile
+from nutrition_recommendation.service.routes import allergens, consume, foods, profile
+from nutrition_recommendation.service.routes.food_rules import (
+    NutritionNeedsFoodRecommender,
+)
 from nutrition_recommendation.service import utils
 from nutrition_recommendation.storage.db import Base
 from nutrition_recommendation.storage.models import (
     AccountEntity,
+    AllergensEntity,
     ConsumeEntity,
     FoodEntity,
     MealType,
@@ -28,6 +32,69 @@ def api_db_session(monkeypatch):
     Base.metadata.create_all(bind=engine)
     session_local = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     yield session_local
+
+
+@pytest.mark.asyncio
+async def test_allergens_support_cursor_and_unpaginated_lists(api_db_session):
+    with api_db_session() as session:
+        session.add_all(
+            AllergensEntity(name=f"Allergen {allergen_id}")
+            for allergen_id in range(1, 5)
+        )
+        session.commit()
+
+    with api_db_session() as db:
+        first_page = await allergens.get_allergens(db=db, cursor=None, limit=2)
+        second_page = await allergens.get_allergens(
+            db=db,
+            cursor=first_page.data.next_cursor,
+            limit=2,
+        )
+        all_allergens = await allergens.get_all_allergens(db=db)
+
+    assert [allergen.id for allergen in first_page.data.items] == [1, 2]
+    assert first_page.data.has_more is True
+    assert [allergen.id for allergen in second_page.data.items] == [3, 4]
+    assert second_page.data.has_more is False
+    assert second_page.data.next_cursor is None
+    assert [allergen.id for allergen in all_allergens.data.items] == [1, 2, 3, 4]
+    assert all_allergens.message == "Allergens retrieved successfully"
+
+
+def test_allergen_seeder_is_idempotent_and_fills_missing_names(
+    api_db_session, monkeypatch
+):
+    with api_db_session() as session:
+        session.add_all(
+            [
+                AllergensEntity(name="susu"),
+                AllergensEntity(name="custom allergen"),
+            ]
+        )
+        session.commit()
+
+    monkeypatch.setattr(seeds, "SessionLocal", api_db_session)
+
+    assert seeds.run_seeding_allergens() == 8
+    assert seeds.run_seeding_allergens() == 0
+
+    with api_db_session() as session:
+        names = {
+            allergen.name for allergen in session.query(AllergensEntity).all()
+        }
+
+    assert names == {
+        "susu",
+        "telur",
+        "kacang tanah",
+        "kacang pohon",
+        "gandum",
+        "kedelai",
+        "ikan",
+        "kerang-kerangan",
+        "wijen",
+        "custom allergen",
+    }
 
 
 @pytest.mark.asyncio
@@ -156,6 +223,52 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
         assert meal.recommended_foods[0].nutrients.water_g == round(
             5 * meal.recommended_foods[0].portion_g / 100, 2
         )
+
+
+def test_recommender_scales_portion_to_profile_meal_need_and_ranks_by_cosine():
+    user_profile = UserProfileEntity(
+        birth=datetime(1996, 1, 1),
+        gender="male",
+        weight=70,
+        height=175,
+        account_id=1,
+    )
+    matching_food = FoodEntity(
+        id=1,
+        name="Macro match",
+        carbs=15,
+        protein=6,
+        fat=4,
+        total_calories=120,
+        water=5,
+        group_id=1,
+        type_id=1,
+    )
+    other_food = FoodEntity(
+        id=2,
+        name="Different macros",
+        carbs=1,
+        protein=2,
+        fat=3,
+        total_calories=120,
+        water=5,
+        group_id=1,
+        type_id=1,
+    )
+
+    result = NutritionNeedsFoodRecommender().find_best_portions(
+        foods=[other_food, matching_food],
+        user_profile=user_profile,
+        meal_type="breakfast",
+    )
+    expected_calories = user_profile.get_daily_calorie_distribution()["breakfast"]
+
+    assert result.target_calories == expected_calories
+    assert result.recommendations[0].food.id == matching_food.id
+    assert result.recommendations[0].similarity_score == pytest.approx(1.0)
+    assert result.recommendations[0].portion_g == pytest.approx(
+        expected_calories * 100 / matching_food.total_calories
+    )
 
 
 @pytest.mark.asyncio
