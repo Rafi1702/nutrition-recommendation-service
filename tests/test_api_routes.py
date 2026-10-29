@@ -1,3 +1,4 @@
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -58,6 +59,129 @@ async def test_foods_use_id_cursor_pagination(api_db_session):
     assert [food.id for food in second_page.data.items] == [3, 4]
     assert second_page.data.has_more is False
     assert second_page.data.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_session):
+    with api_db_session() as session:
+        account = AccountEntity(username="recommendation-user")
+        session.add(account)
+        session.flush()
+        user_profile = UserProfileEntity(
+            birth=datetime(1996, 1, 1),
+            gender="male",
+            weight=70,
+            height=175,
+            account_id=account.id,
+        )
+        session.add(user_profile)
+        session.add_all(
+            [
+                FoodEntity(
+                    name="Macro match",
+                    carbs=15,
+                    protein=6,
+                    fat=4,
+                    fibre=2,
+                    total_calories=120,
+                    water=5,
+                    group_id=1,
+                    type_id=1,
+                ),
+                *[
+                    FoodEntity(
+                        name=f"Food {calories}",
+                        carbs=1,
+                        protein=2,
+                        fat=3,
+                        total_calories=calories,
+                        water=5,
+                        group_id=1,
+                        type_id=1,
+                    )
+                    for calories in (100, 200, 300, 400, 500)
+                ],
+            ]
+        )
+        session.commit()
+        account_id = account.id
+
+    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
+    with api_db_session() as db:
+        result = await foods.recommend_foods(request=request, db=db)
+        user_profile = (
+            db.query(UserProfileEntity)
+            .filter(UserProfileEntity.account_id == account_id)
+            .one()
+        )
+        expected_needs = user_profile.get_daily_calorie_distribution()
+
+    assert result.message == "Food recommendations retrieved successfully"
+    assert result.data.user_id == account_id
+    assert [meal.meal_type for meal in result.data.meals] == [
+        "breakfast",
+        "lunch",
+        "dinner",
+    ]
+    for meal in result.data.meals:
+        assert meal.target_calories == expected_needs[meal.meal_type]
+        assert meal.target_macros.carbs_g == round(meal.target_calories * 0.5 / 4, 2)
+        assert meal.target_macros.protein_g == round(meal.target_calories * 0.2 / 4, 2)
+        assert meal.target_macros.fat_g == round(meal.target_calories * 0.3 / 9, 2)
+        assert len(meal.recommended_foods) == 5
+        assert all(
+            abs(recommendation.estimated_calories - meal.target_calories) <= 0.03
+            for recommendation in meal.recommended_foods
+        )
+        assert all(recommendation.portion_g > 0 for recommendation in meal.recommended_foods)
+        assert [
+            recommendation.similarity_score
+            for recommendation in meal.recommended_foods
+        ] == sorted(
+            (
+                recommendation.similarity_score
+                for recommendation in meal.recommended_foods
+            ),
+            reverse=True,
+        )
+        assert meal.recommended_foods[0].food.name == "Macro match"
+        assert meal.recommended_foods[0].similarity_score == 1
+        assert meal.recommended_foods[0].nutrients.fibre_g is not None
+        assert meal.recommended_foods[0].nutrients.carbs_g == round(
+            15 * meal.recommended_foods[0].portion_g / 100, 2
+        )
+        assert meal.recommended_foods[0].nutrients.fibre_g == round(
+            2 * meal.recommended_foods[0].portion_g / 100, 2
+        )
+        assert meal.recommended_foods[0].nutrients.water_g == round(
+            5 * meal.recommended_foods[0].portion_g / 100, 2
+        )
+
+
+@pytest.mark.asyncio
+async def test_food_recommendations_require_profile_height(api_db_session):
+    with api_db_session() as session:
+        account = AccountEntity(username="incomplete-recommendation-user")
+        session.add(account)
+        session.flush()
+        session.add(
+            UserProfileEntity(
+                birth=datetime(1996, 1, 1),
+                gender="male",
+                weight=70,
+                height=None,
+                account_id=account.id,
+            )
+        )
+        session.commit()
+        account_id = account.id
+
+    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
+    with api_db_session() as db, pytest.raises(HTTPException) as error:
+        await foods.recommend_foods(request=request, db=db)
+
+    assert error.value.status_code == 422
+    assert error.value.detail == "Height is required to calculate food recommendations"
 
 
 @pytest.mark.asyncio
@@ -182,13 +306,13 @@ async def test_daily_total_consumption_aggregates_current_profile_by_meal(api_db
         session.flush()
 
         current_profile = UserProfileEntity(
-            age=30,
+            birth=datetime(1996, 1, 1),
             gender="male",
             weight=70,
             account_id=current_account.id,
         )
         other_profile = UserProfileEntity(
-            age=30,
+            birth=datetime(1996, 1, 1),
             gender="female",
             weight=60,
             account_id=other_account.id,
@@ -310,7 +434,7 @@ def test_consume_seeder_keeps_ten_foods_per_meal_time(monkeypatch):
     with session_local() as session:
         profile = session.query(UserProfileEntity).one()
         consumes = session.query(ConsumeEntity).order_by(ConsumeEntity.food_id).all()
-        assert (profile.age, profile.gender, profile.weight) == (30, "male", 70)
+        assert (profile.get_age(), profile.gender, profile.weight) == (30, "male", 70)
         assert len(consumes) == 30
         assert [consume.food_id for consume in consumes] == list(range(1, 31))
         assert {

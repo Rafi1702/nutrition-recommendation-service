@@ -10,7 +10,7 @@ from nutrition_recommendation.service import app
 from nutrition_recommendation.service.routes import auth as auth_module
 from nutrition_recommendation.storage.db import Base, get_db
 from nutrition_recommendation.storage.models.account import AccountEntity
-from nutrition_recommendation.storage.models.user_session import UserSessionEntity
+from nutrition_recommendation.storage.models.account_session import AccountSessionEntity
 
 
 @pytest.fixture
@@ -79,13 +79,13 @@ async def test_signin_replaces_existing_refresh_session_and_signup_creates_none(
     await auth_module.signUp(credentials, db=auth_db_session())
 
     with auth_db_session() as session:
-        assert session.query(UserSessionEntity).count() == 0
+        assert session.query(AccountSessionEntity).count() == 0
 
     first_signin = await auth_module.signIn(credentials, db=auth_db_session())
     second_signin = await auth_module.signIn(credentials, db=auth_db_session())
 
     with auth_db_session() as session:
-        sessions = session.query(UserSessionEntity).all()
+        sessions = session.query(AccountSessionEntity).all()
         assert len(sessions) == 1
         assert sessions[0].refresh_token_hash == auth_module._token_fingerprint(
             second_signin.data.refresh_token

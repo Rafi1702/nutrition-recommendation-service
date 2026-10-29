@@ -81,7 +81,8 @@ class UserProfileEntity(Base):
             raise ValueError("Height must be greater than zero centimeters")
         if self.weight <= 0:
             raise ValueError("Weight must be greater than zero kilograms")
-        if self.age <= 0:
+        age = self.get_age()
+        if age <= 0:
             raise ValueError("Age must be greater than zero years")
 
         gender = self.gender.lower()
@@ -90,14 +91,14 @@ class UserProfileEntity(Base):
                 88.362
                 + 13.397 * self.weight
                 + 4.799 * self.height
-                - 5.677 * self.age
+                - 5.677 * age
             )
         elif gender == GenderEnum.FEMALE.value:
             bmr = (
                 447.593
                 + 9.247 * self.weight
                 + 3.098 * self.height
-                - 4.330 * self.age
+                - 4.330 * age
             )
         else:
             raise ValueError(f"Unsupported gender for BMR calculation: {self.gender}")
@@ -144,5 +145,4 @@ class UserProfileEntity(Base):
         if (today.month, today.day) < (self.birth.month, self.birth.day):
             age -= 1
         return age
-
 

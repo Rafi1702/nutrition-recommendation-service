@@ -1,8 +1,7 @@
 from .account import AccountEntity
 from .consume import ConsumeEntity, MealType
 from .food import FoodEntity, FoodGroupEntity, FoodTypeEntity
-from .nutrition_unit import NutritionEntity
-from .user_session import UserSessionEntity
+from .account_session import AccountSessionEntity
 from .user import ActivityLevel, GenderEnum, UserProfileEntity
 
 __all__ = [
@@ -12,9 +11,8 @@ __all__ = [
     "FoodEntity",
     "FoodGroupEntity",
     "FoodTypeEntity",
-    "NutritionEntity",
     "UserProfileEntity",
-    "UserSessionEntity",
+    "AccountSessionEntity",
     "GenderEnum",
     "ActivityLevel",
 ]

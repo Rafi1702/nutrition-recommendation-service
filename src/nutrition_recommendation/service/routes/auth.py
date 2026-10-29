@@ -20,7 +20,7 @@ from nutrition_recommendation.service.dto.account import (
 )
 from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import get_db
-from nutrition_recommendation.storage.models import AccountEntity, UserSessionEntity
+from nutrition_recommendation.storage.models import AccountEntity, AccountSessionEntity
 
 router = APIRouter()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -71,8 +71,8 @@ def _store_refresh_token(
     expires_at: datetime,
 ) -> None:
     session.add(
-        UserSessionEntity(
-            user_id=account_id,
+        AccountSessionEntity(
+            account_id=account_id,
             refresh_token_hash=_token_fingerprint(refresh_token),
             expires_at=expires_at.replace(tzinfo=None),
         )
@@ -160,12 +160,12 @@ async def refresh_access_token(
         with db as session:
             now = datetime.now(timezone.utc).replace(tzinfo=None)
             deleted_count = (
-                session.query(UserSessionEntity)
+                session.query(AccountSessionEntity)
                 .filter(
-                    UserSessionEntity.user_id == account_id,
-                    UserSessionEntity.refresh_token_hash
+                    AccountSessionEntity.account_id == account_id,
+                    AccountSessionEntity.refresh_token_hash
                     == _token_fingerprint(refresh_token),
-                    UserSessionEntity.expires_at > now,
+                    AccountSessionEntity.expires_at > now,
                 )
                 .delete(synchronize_session=False)
             )
@@ -250,7 +250,7 @@ async def signIn(
         encoded_refresh_token, refresh_expires_at = _create_token(
             db_account.id, db_account.username, "refresh_token"
         )
-        session.query(UserSessionEntity).filter_by(user_id=db_account.id).delete(
+        session.query(AccountSessionEntity).filter_by(account_id=db_account.id).delete(
             synchronize_session=False
         )
         _store_refresh_token(

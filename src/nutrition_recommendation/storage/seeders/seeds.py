@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from nutrition_recommendation.storage.db import SessionLocal, engine, Base
 from nutrition_recommendation.storage.models.food import FoodGroupEntity, FoodTypeEntity  # Sesuaikan nama model FoodType Anda
 from nutrition_recommendation.storage.models.account import AccountEntity
@@ -75,8 +77,9 @@ def run_seeding_test_consumes():
         .one_or_none()
     )
     if profile is None:
+      today = datetime.today()
       profile = UserProfileEntity(
-          age=30,
+          birth=today.replace(year=today.year - 30),
           gender="male",
           weight=70,
           account_id=account.id,

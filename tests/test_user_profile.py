@@ -1,11 +1,18 @@
+from datetime import datetime
+
 import pytest
 
 from nutrition_recommendation.storage.models.user import ActivityLevel, UserProfileEntity
 
 
+def _birth_date_for_age_30() -> datetime:
+    today = datetime.today()
+    return today.replace(year=today.year - 30)
+
+
 def test_get_bmi_calculates_from_weight_and_height_in_centimeters():
     profile = UserProfileEntity(
-        age=30,
+        birth=_birth_date_for_age_30(),
         gender="male",
         weight=70,
         height=175,
@@ -18,7 +25,7 @@ def test_get_bmi_calculates_from_weight_and_height_in_centimeters():
 
 def test_get_bmi_returns_none_when_height_is_not_set():
     profile = UserProfileEntity(
-        age=30,
+        birth=_birth_date_for_age_30(),
         gender="male",
         weight=70,
         height=None,
@@ -30,7 +37,7 @@ def test_get_bmi_returns_none_when_height_is_not_set():
 
 def test_get_bmi_rejects_nonpositive_height():
     profile = UserProfileEntity(
-        age=30,
+        birth=_birth_date_for_age_30(),
         gender="male",
         weight=70,
         height=0,
@@ -50,7 +57,7 @@ def test_get_bmi_rejects_nonpositive_height():
 )
 def test_get_bmr_uses_revised_harris_benedict(gender, expected_bmr):
     profile = UserProfileEntity(
-        age=30,
+        birth=_birth_date_for_age_30(),
         gender=gender,
         weight=70,
         height=175,
@@ -62,7 +69,7 @@ def test_get_bmr_uses_revised_harris_benedict(gender, expected_bmr):
 
 def test_get_bmr_returns_none_when_height_is_not_set():
     profile = UserProfileEntity(
-        age=30,
+        birth=_birth_date_for_age_30(),
         gender="male",
         weight=70,
         height=None,
@@ -74,7 +81,7 @@ def test_get_bmr_returns_none_when_height_is_not_set():
 
 def test_get_bmr_rejects_unsupported_gender():
     profile = UserProfileEntity(
-        age=30,
+        birth=_birth_date_for_age_30(),
         gender="other",
         weight=70,
         height=175,
@@ -97,7 +104,7 @@ def test_get_bmr_rejects_unsupported_gender():
 )
 def test_get_activity_multiplier_for_each_activity_level(activity, multiplier):
     profile = UserProfileEntity(
-        age=30,
+        birth=_birth_date_for_age_30(),
         gender="male",
         weight=70,
         height=175,
@@ -111,7 +118,7 @@ def test_get_activity_multiplier_for_each_activity_level(activity, multiplier):
 
 def test_activity_defaults_to_sedentary():
     profile = UserProfileEntity(
-        age=30,
+        birth=_birth_date_for_age_30(),
         gender="male",
         weight=70,
         account_id=1,
@@ -123,7 +130,7 @@ def test_activity_defaults_to_sedentary():
 
 def test_get_tdee_returns_none_when_height_is_not_set():
     profile = UserProfileEntity(
-        age=30,
+        birth=_birth_date_for_age_30(),
         gender="male",
         weight=70,
         account_id=1,
@@ -134,7 +141,7 @@ def test_get_tdee_returns_none_when_height_is_not_set():
 
 def test_get_activity_multiplier_rejects_unsupported_activity_level():
     profile = UserProfileEntity(
-        age=30,
+        birth=_birth_date_for_age_30(),
         gender="male",
         weight=70,
         height=175,
