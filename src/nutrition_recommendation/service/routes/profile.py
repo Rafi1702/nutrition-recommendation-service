@@ -1,3 +1,6 @@
+import calendar
+from datetime import date, datetime, time
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer
 from sqlalchemy import func
@@ -5,6 +8,8 @@ from sqlalchemy.orm import Session
 
 from nutrition_recommendation.service.dto import (
     DailyTotalConsumptionResponseDto,
+    UserProfileCreatedResponseDto,
+    UserProfileCreateDto,
     UserProfileResponseDto,
     UserProfileUpdatedResponseDto,
     UserProfileUpdateDto,
@@ -17,8 +22,10 @@ from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import get_db
 from nutrition_recommendation.storage.models import (
     ActivityLevel,
+    AllergensEntity,
     ConsumeEntity,
     FoodEntity,
+    GenderEnum,
     MealType,
     UserProfileEntity,
 )
@@ -56,6 +63,64 @@ def _profile_to_dto(
         bmr=user_profile.get_bmr(),
         needs=user_profile.get_daily_calorie_distribution(),
     )
+
+
+def _validate_profile_fields(
+    *, gender: str | None, height: float | None, activity: str | None
+) -> tuple[str | None, str | None]:
+    if gender is not None:
+        try:
+            gender = GenderEnum(gender).value
+        except ValueError as error:
+            allowed_values = ", ".join(value.value for value in GenderEnum)
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"gender must be one of: {allowed_values}",
+            ) from error
+
+    if height is not None and height <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="height must be greater than zero centimeters",
+        )
+
+    if activity is not None:
+        try:
+            activity = ActivityLevel(activity).value
+        except ValueError as error:
+            allowed_values = ", ".join(level.value for level in ActivityLevel)
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"activity must be one of: {allowed_values}",
+            ) from error
+
+    return gender, activity
+
+
+def _get_allergens(db: Session, allergen_ids: list[int]) -> list[AllergensEntity]:
+    allergen_ids = list(dict.fromkeys(allergen_ids))
+    allergens = (
+        db.query(AllergensEntity)
+        .filter(AllergensEntity.id.in_(allergen_ids))
+        .all()
+        if allergen_ids
+        else []
+    )
+    allergens_by_id = {allergen.id: allergen for allergen in allergens}
+    if len(allergens_by_id) != len(allergen_ids):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="One or more allergen IDs do not exist",
+        )
+    return [allergens_by_id[allergen_id] for allergen_id in allergen_ids]
+
+
+def _birth_from_age(age: int) -> datetime:
+    today = date.today()
+    birth_year = today.year - age
+    birth_day = min(today.day, calendar.monthrange(birth_year, today.month)[1])
+    return datetime.combine(date(birth_year, today.month, birth_day), time.min)
+
 
 @router.get(
     "/profile/daily-total-consumption",
@@ -114,6 +179,59 @@ async def get_user_profile(
     )
 
 
+@router.post(
+    "/profile",
+    response_model=UserProfileCreatedResponseDto,
+    status_code=status.HTTP_201_CREATED,
+)
+@async_error_handler
+async def create_user_profile(
+    request: Request,
+    new_profile: UserProfileCreateDto,
+    db: Session = Depends(get_db),
+) -> UserProfileCreatedResponseDto:
+    account_id = int(request.state.user_id)
+    if (
+        db.query(UserProfileEntity)
+        .filter(UserProfileEntity.account_id == account_id)
+        .first()
+        is not None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="User profile already exists",
+        )
+
+    if new_profile.birth > date.today():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="birth must not be in the future",
+        )
+
+    gender, activity = _validate_profile_fields(
+        gender=new_profile.gender,
+        height=new_profile.height,
+        activity=new_profile.activity,
+    )
+    allergens = _get_allergens(db, new_profile.allergen_ids)
+    user_profile = UserProfileEntity(
+        birth=datetime.combine(new_profile.birth, time.min),
+        gender=gender,
+        weight=new_profile.weight,
+        height=new_profile.height,
+        activity=activity or ActivityLevel.SEDENTARY.value,
+        account_id=account_id,
+        allergens=allergens,
+    )
+    db.add(user_profile)
+    db.commit()
+    db.refresh(user_profile)
+    return UserProfileCreatedResponseDto(
+        message="User profile created successfully",
+        data=_profile_to_dto(user_profile),
+    )
+
+
 
 @router.put("/profile", response_model=UserProfileUpdatedResponseDto)
 @async_error_handler
@@ -125,26 +243,26 @@ async def update_user_profile(
     account_id = int(request.state.user_id)
     user_profile = check_user_profile_exists(db, account_id)
 
-    for key, value in updated_profile.model_dump(exclude_unset=True).items():
+    updates = updated_profile.model_dump(exclude_unset=True)
+    age = updates.pop("age", None)
+    gender, activity = _validate_profile_fields(
+        gender=updates.get("gender"),
+        height=updates.get("height"),
+        activity=updates.get("activity"),
+    )
+    if gender is not None:
+        updates["gender"] = gender
+    if activity is not None:
+        updates["activity"] = activity
+
+    if "allergen_ids" in updates:
+        user_profile.allergens = _get_allergens(db, updates.pop("allergen_ids"))
+
+    if age is not None:
+        user_profile.birth = _birth_from_age(age)
+
+    for key, value in updates.items():
         if key in {"age", "gender", "weight", "height", "activity"}:
-            if key == "height" and (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or value <= 0
-            ):
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail="height must be greater than zero centimeters",
-                )
-            if key == "activity":
-                try:
-                    value = ActivityLevel(value).value
-                except (TypeError, ValueError) as error:
-                    allowed_values = ", ".join(level.value for level in ActivityLevel)
-                    raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                        detail=f"activity must be one of: {allowed_values}",
-                    ) from error
             setattr(user_profile, key, value)
 
     db.commit()

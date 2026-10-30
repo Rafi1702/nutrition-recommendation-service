@@ -3,12 +3,16 @@ from __future__ import annotations
 import enum
 from typing import TYPE_CHECKING, Optional
 from datetime import datetime
-from sqlalchemy import Float, ForeignKey, Integer, String, DateTime
+from sqlalchemy import Column, Float, ForeignKey, Integer, String, DateTime, Table
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from nutrition_recommendation.storage.db import Base
 
 if TYPE_CHECKING:
-    from nutrition_recommendation.storage.models import AccountEntity, ConsumeEntity
+    from nutrition_recommendation.storage.models import (
+        AccountEntity,
+        AllergensEntity,
+        ConsumeEntity,
+    )
 
 class GenderEnum(enum.Enum):
     MALE = "male"
@@ -21,6 +25,24 @@ class ActivityLevel(enum.Enum):
     MODERATE = "moderate"
     VERY_ACTIVE = "very_active"
     EXTRA_ACTIVE = "extra_active"
+
+
+user_profile_allergens = Table(
+    "user_profile_allergens",
+    Base.metadata,
+    Column(
+        "user_profile_id",
+        Integer,
+        ForeignKey("user_profile.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "allergen_id",
+        Integer,
+        ForeignKey("allergens.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+)
 
 
 class UserProfileEntity(Base):
@@ -43,6 +65,10 @@ class UserProfileEntity(Base):
         "ConsumeEntity",
         back_populates="user",
         cascade="all, delete-orphan",
+    )
+    allergens: Mapped[list["AllergensEntity"]] = relationship(
+        "AllergensEntity",
+        secondary=user_profile_allergens,
     )
 
     def __repr__(self):
@@ -145,4 +171,3 @@ class UserProfileEntity(Base):
         if (today.month, today.day) < (self.birth.month, self.birth.day):
             age -= 1
         return age
-

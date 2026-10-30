@@ -1,4 +1,6 @@
-from pydantic import BaseModel, ConfigDict
+from datetime import date
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from .response import ResponseDto
 
@@ -17,18 +19,32 @@ class UserProfileDataDto(BaseModel):
     needs: dict[str, float | None]
 
 
-class UserProfileUpdateDto(BaseModel):
+class UserProfileRequestFieldsDto(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    age: int | None = None
     gender: str | None = None
     weight: int | None = None
     height: float | None = None
     activity: str | None = None
+    allergen_ids: list[int] = Field(default_factory=list)
+
+
+class UserProfileCreateDto(UserProfileRequestFieldsDto):
+    birth: date
+    gender: str
+    weight: int = Field(gt=0)
+
+
+class UserProfileUpdateDto(UserProfileRequestFieldsDto):
+    age: int | None = Field(default=None, gt=0)
 
 
 class UserProfileResponseDto(ResponseDto[UserProfileDataDto]):
     data: UserProfileDataDto | None
+
+
+class UserProfileCreatedResponseDto(ResponseDto[UserProfileDataDto]):
+    data: UserProfileDataDto
 
 
 class UserProfileUpdatedResponseDto(ResponseDto[UserProfileDataDto]):

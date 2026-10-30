@@ -20,6 +20,8 @@ from .food import (
 )
 from .profile import (
     DailyTotalConsumptionResponseDto,
+    UserProfileCreatedResponseDto,
+    UserProfileCreateDto,
     UserProfileResponseDto,
     UserProfileUpdatedResponseDto,
     UserProfileUpdateDto,
@@ -44,6 +46,8 @@ __all__ = [
     "FoodRecommendationResponseDto",
     "FoodResponseDto",
     "DailyTotalConsumptionResponseDto",
+    "UserProfileCreatedResponseDto",
+    "UserProfileCreateDto",
     "UserProfileResponseDto",
     "UserProfileUpdatedResponseDto",
     "UserProfileUpdateDto",

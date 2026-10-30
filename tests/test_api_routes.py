@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -8,6 +8,10 @@ from sqlalchemy.orm import sessionmaker
 
 from nutrition_recommendation.service.dto.consume import (
     ConsumeRequestDto,
+)
+from nutrition_recommendation.service.dto.profile import (
+    UserProfileCreateDto,
+    UserProfileUpdateDto,
 )
 from nutrition_recommendation.service.routes import allergens, consume, foods, profile
 from nutrition_recommendation.service.routes.food_rules import (
@@ -499,6 +503,205 @@ async def test_get_user_profile_returns_none_when_account_has_no_profile(api_db_
 
     assert result.message == "User profile not found"
     assert result.data is None
+
+
+@pytest.mark.asyncio
+async def test_create_user_profile_uses_authenticated_account_and_allergens(
+    api_db_session,
+):
+    with api_db_session() as session:
+        account = AccountEntity(username="new-profile-user")
+        allergens = [AllergensEntity(name="milk"), AllergensEntity(name="nuts")]
+        session.add_all([account, *allergens])
+        session.commit()
+        account_id = account.id
+        allergen_ids = [allergen.id for allergen in allergens]
+
+    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
+    with api_db_session() as db:
+        result = await profile.create_user_profile(
+            request,
+            UserProfileCreateDto(
+                birth=date(1996, 1, 1),
+                gender="female",
+                weight=60,
+                height=165,
+                activity="moderate",
+                allergen_ids=allergen_ids,
+            ),
+            db=db,
+        )
+        stored_profile = (
+            db.query(UserProfileEntity)
+            .filter(UserProfileEntity.account_id == account_id)
+            .one()
+        )
+        stored_allergen_ids = {
+            allergen.id for allergen in stored_profile.allergens
+        }
+
+    assert result.message == "User profile created successfully"
+    assert result.data.user_id == account_id
+    assert result.data.username == "new-profile-user"
+    assert result.data.gender == "female"
+    assert result.data.weight == 60
+    assert stored_profile.birth == datetime(1996, 1, 1)
+    assert stored_profile.activity == "moderate"
+    assert stored_allergen_ids == set(allergen_ids)
+
+
+@pytest.mark.asyncio
+async def test_create_user_profile_rejects_duplicate_and_unknown_allergens(
+    api_db_session,
+):
+    with api_db_session() as session:
+        account = AccountEntity(username="existing-profile-user")
+        account_without_profile = AccountEntity(username="invalid-allergen-user")
+        session.add_all([account, account_without_profile])
+        session.flush()
+        session.add(
+            UserProfileEntity(
+                birth=datetime(1996, 1, 1),
+                gender="male",
+                weight=70,
+                account_id=account.id,
+            )
+        )
+        session.commit()
+        account_id = account.id
+        account_without_profile_id = account_without_profile.id
+
+    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
+    with api_db_session() as db:
+        with pytest.raises(HTTPException) as duplicate_error:
+            await profile.create_user_profile(
+                request,
+                UserProfileCreateDto(
+                    birth=date(1996, 1, 1),
+                    gender="female",
+                    weight=60,
+                ),
+                db=db,
+            )
+
+    assert duplicate_error.value.status_code == 409
+
+    request = SimpleNamespace(
+        state=SimpleNamespace(user_id=str(account_without_profile_id))
+    )
+    with api_db_session() as db:
+        with pytest.raises(HTTPException) as invalid_allergen_error:
+            await profile.create_user_profile(
+                request,
+                UserProfileCreateDto(
+                    birth=date(1996, 1, 1),
+                    gender="female",
+                    weight=60,
+                    allergen_ids=[999],
+                ),
+                db=db,
+            )
+        assert (
+            db.query(UserProfileEntity)
+            .filter(
+                UserProfileEntity.account_id == account_without_profile_id
+            )
+            .count()
+            == 0
+        )
+
+    assert invalid_allergen_error.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_profile_update_sets_clears_and_preserves_allergen_ids(api_db_session):
+    with api_db_session() as session:
+        account = AccountEntity(username="allergen-profile-user")
+        allergens_to_add = [
+            AllergensEntity(name="milk"),
+            AllergensEntity(name="nuts"),
+            AllergensEntity(name="soy"),
+        ]
+        session.add_all([account, *allergens_to_add])
+        session.flush()
+        user_profile = UserProfileEntity(
+            birth=datetime(1996, 1, 1),
+            gender="male",
+            weight=70,
+            account_id=account.id,
+            allergens=[allergens_to_add[0]],
+        )
+        session.add(user_profile)
+        session.commit()
+        account_id = account.id
+        allergen_ids = [allergen.id for allergen in allergens_to_add]
+
+    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
+    with api_db_session() as db:
+        await profile.update_user_profile(
+            request,
+            UserProfileUpdateDto(allergen_ids=allergen_ids[1:]),
+            db=db,
+        )
+        current_profile = (
+            db.query(UserProfileEntity)
+            .filter(UserProfileEntity.account_id == account_id)
+            .one()
+        )
+        assert {allergen.id for allergen in current_profile.allergens} == set(
+            allergen_ids[1:]
+        )
+
+        await profile.update_user_profile(
+            request,
+            UserProfileUpdateDto(weight=75),
+            db=db,
+        )
+        await profile.update_user_profile(
+            request,
+            UserProfileUpdateDto(age=31),
+            db=db,
+        )
+        assert {allergen.id for allergen in current_profile.allergens} == set(
+            allergen_ids[1:]
+        )
+        assert current_profile.get_age() == 31
+
+        await profile.update_user_profile(
+            request,
+            UserProfileUpdateDto(allergen_ids=[]),
+            db=db,
+        )
+        assert current_profile.allergens == []
+
+
+@pytest.mark.asyncio
+async def test_profile_update_rejects_unknown_allergen_ids(api_db_session):
+    with api_db_session() as session:
+        account = AccountEntity(username="invalid-allergen-profile-user")
+        session.add(account)
+        session.flush()
+        user_profile = UserProfileEntity(
+            birth=datetime(1996, 1, 1),
+            gender="male",
+            weight=70,
+            account_id=account.id,
+        )
+        session.add(user_profile)
+        session.commit()
+        account_id = account.id
+
+    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
+    with api_db_session() as db:
+        with pytest.raises(HTTPException) as error:
+            await profile.update_user_profile(
+                request,
+                UserProfileUpdateDto(allergen_ids=[999]),
+                db=db,
+            )
+
+    assert error.value.status_code == 422
+    assert error.value.detail == "One or more allergen IDs do not exist"
 
 
 def test_meal_type_enum_values():
