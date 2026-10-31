@@ -62,6 +62,8 @@ def _profile_to_dto(
         bmi=user_profile.get_bmi(),
         bmr=user_profile.get_bmr(),
         needs=user_profile.get_daily_calorie_distribution(),
+        birth=user_profile.birth.date(),
+        allergen_ids=[allergen.id for allergen in user_profile.allergens]
     )
 
 

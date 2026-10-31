@@ -506,6 +506,33 @@ async def test_get_user_profile_returns_none_when_account_has_no_profile(api_db_
 
 
 @pytest.mark.asyncio
+async def test_get_user_profile_returns_birth(api_db_session):
+    with api_db_session() as db:
+        account = AccountEntity(username="profile-with-birth")
+        allergens = [AllergensEntity(name="milk"), AllergensEntity(name="nuts")]
+        db.add(account)
+        db.flush()
+        profile_allergens = UserProfileEntity(
+            birth=datetime(1996, 1, 1),
+            gender="female",
+            weight=60,
+            account_id=account.id,
+            allergens=allergens,
+        )
+        db.add(profile_allergens)
+        db.commit()
+        expected_allergen_ids = [allergen.id for allergen in allergens]
+        request = SimpleNamespace(
+            state=SimpleNamespace(user_id=str(account.id))
+        )
+
+        result = await profile.get_user_profile(request, db=db)
+
+    assert result.data.birth == date(1996, 1, 1)
+    assert result.data.allergen_ids == expected_allergen_ids
+
+
+@pytest.mark.asyncio
 async def test_create_user_profile_uses_authenticated_account_and_allergens(
     api_db_session,
 ):
@@ -543,6 +570,7 @@ async def test_create_user_profile_uses_authenticated_account_and_allergens(
     assert result.message == "User profile created successfully"
     assert result.data.user_id == account_id
     assert result.data.username == "new-profile-user"
+    assert result.data.birth == date(1996, 1, 1)
     assert result.data.gender == "female"
     assert result.data.weight == 60
     assert stored_profile.birth == datetime(1996, 1, 1)
@@ -657,7 +685,7 @@ async def test_profile_update_sets_clears_and_preserves_allergen_ids(api_db_sess
             UserProfileUpdateDto(weight=75),
             db=db,
         )
-        await profile.update_user_profile(
+        result = await profile.update_user_profile(
             request,
             UserProfileUpdateDto(age=31),
             db=db,
@@ -666,6 +694,7 @@ async def test_profile_update_sets_clears_and_preserves_allergen_ids(api_db_sess
             allergen_ids[1:]
         )
         assert current_profile.get_age() == 31
+        assert result.data.birth == current_profile.birth.date()
 
         await profile.update_user_profile(
             request,

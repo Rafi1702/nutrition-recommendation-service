@@ -9,6 +9,7 @@ class UserProfileDataDto(BaseModel):
     id: int
     user_id: int
     username: str
+    birth: date
     age: int
     gender: str
     weight: int
@@ -17,6 +18,7 @@ class UserProfileDataDto(BaseModel):
     bmi: float | None
     bmr: float | None
     needs: dict[str, float | None]
+    allergen_ids: list[int]
 
 
 class UserProfileRequestFieldsDto(BaseModel):
