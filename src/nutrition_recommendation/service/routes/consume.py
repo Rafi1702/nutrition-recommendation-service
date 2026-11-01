@@ -98,6 +98,7 @@ async def consume_foods(
         user_id=request.user_id,
         food_id=request.food_id,
         meal_type=request.meal_type,
+        portion_g=request.portion_g,
     )
     db.add(consume)
     db.commit()

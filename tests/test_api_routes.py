@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +13,13 @@ from nutrition_recommendation.service.dto.profile import (
     UserProfileCreateDto,
     UserProfileUpdateDto,
 )
-from nutrition_recommendation.service.routes import allergens, consume, foods, profile
+from nutrition_recommendation.service.routes import (
+    allergens,
+    consume,
+    foods,
+    profile,
+    recommendations,
+)
 from nutrition_recommendation.service.routes.food_rules import (
     NutritionNeedsFoodRecommender,
 )
@@ -179,7 +185,7 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
 
     request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db:
-        result = await foods.recommend_foods(request=request, db=db)
+        result = await recommendations.recommend_foods(request=request, db=db)
         user_profile = (
             db.query(UserProfileEntity)
             .filter(UserProfileEntity.account_id == account_id)
@@ -199,11 +205,7 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
         assert meal.target_macros.carbs_g == round(meal.target_calories * 0.5 / 4, 2)
         assert meal.target_macros.protein_g == round(meal.target_calories * 0.2 / 4, 2)
         assert meal.target_macros.fat_g == round(meal.target_calories * 0.3 / 9, 2)
-        assert len(meal.recommended_foods) == 5
-        assert all(
-            abs(recommendation.estimated_calories - meal.target_calories) <= 0.03
-            for recommendation in meal.recommended_foods
-        )
+        assert 0 < len(meal.recommended_foods) <= 5
         assert all(recommendation.portion_g > 0 for recommendation in meal.recommended_foods)
         assert [
             recommendation.similarity_score
@@ -215,18 +217,94 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
             ),
             reverse=True,
         )
-        assert meal.recommended_foods[0].food.name == "Macro match"
-        assert meal.recommended_foods[0].similarity_score == 1
-        assert meal.recommended_foods[0].nutrients.fibre_g is not None
-        assert meal.recommended_foods[0].nutrients.carbs_g == round(
-            15 * meal.recommended_foods[0].portion_g / 100, 2
+        assert sum(
+            recommendation.nutrients.carbs_g
+            for recommendation in meal.recommended_foods
+        ) == pytest.approx(meal.target_macros.carbs_g, abs=0.1)
+        assert sum(
+            recommendation.nutrients.protein_g
+            for recommendation in meal.recommended_foods
+        ) == pytest.approx(meal.target_macros.protein_g, abs=0.1)
+        assert sum(
+            recommendation.nutrients.fat_g
+            for recommendation in meal.recommended_foods
+        ) == pytest.approx(meal.target_macros.fat_g, abs=0.1)
+        matching_food = next(
+            recommendation
+            for recommendation in meal.recommended_foods
+            if recommendation.food.name == "Macro match"
         )
-        assert meal.recommended_foods[0].nutrients.fibre_g == round(
-            2 * meal.recommended_foods[0].portion_g / 100, 2
+        assert matching_food.similarity_score == 1
+        assert matching_food.nutrients.fibre_g is not None
+        assert matching_food.nutrients.carbs_g == round(
+            15 * matching_food.portion_g / 100, 2
         )
-        assert meal.recommended_foods[0].nutrients.water_g == round(
-            5 * meal.recommended_foods[0].portion_g / 100, 2
+        assert matching_food.nutrients.fibre_g == round(
+            2 * matching_food.portion_g / 100, 2
         )
+        assert matching_food.nutrients.water_g == round(
+            5 * matching_food.portion_g / 100, 2
+        )
+
+
+@pytest.mark.asyncio
+async def test_food_recommendations_subtract_todays_consumed_portion(api_db_session):
+    with api_db_session() as session:
+        account = AccountEntity(username="remaining-nutrients-user")
+        session.add(account)
+        session.flush()
+        user_profile = UserProfileEntity(
+            birth=datetime(1996, 1, 1),
+            gender="male",
+            weight=70,
+            height=175,
+            account_id=account.id,
+        )
+        session.add(user_profile)
+        food = FoodEntity(
+            name="Consumed food",
+            carbs=20,
+            protein=10,
+            fat=5,
+            total_calories=165,
+            water=0,
+            group_id=1,
+            type_id=1,
+        )
+        session.add(food)
+        session.flush()
+        session.add(
+            ConsumeEntity(
+                user_id=user_profile.id,
+                food_id=food.id,
+                meal_type=MealType.BREAKFAST,
+                portion_g=50,
+                consumed_at=datetime.now(UTC),
+            )
+        )
+        session.commit()
+        account_id = account.id
+        profile_id = user_profile.id
+
+    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
+    with api_db_session() as db:
+        result = await recommendations.recommend_foods(request=request, db=db)
+        user_profile = db.query(UserProfileEntity).filter_by(id=profile_id).one()
+        breakfast = next(
+            meal for meal in result.data.meals if meal.meal_type == "breakfast"
+        )
+        breakfast_target = user_profile.get_daily_calorie_distribution()["breakfast"]
+
+    assert breakfast.target_calories == breakfast_target - 82.5
+    assert breakfast.target_macros.carbs_g == pytest.approx(
+        round(breakfast_target * 0.5 / 4 - 10, 2)
+    )
+    assert breakfast.target_macros.protein_g == pytest.approx(
+        round(breakfast_target * 0.2 / 4 - 5, 2)
+    )
+    assert breakfast.target_macros.fat_g == pytest.approx(
+        round(breakfast_target * 0.3 / 9 - 2.5, 2)
+    )
 
 
 def test_recommender_scales_portion_to_profile_meal_need_and_ranks_by_cosine():
@@ -295,7 +373,7 @@ async def test_food_recommendations_require_profile_height(api_db_session):
 
     request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db, pytest.raises(HTTPException) as error:
-        await foods.recommend_foods(request=request, db=db)
+        await recommendations.recommend_foods(request=request, db=db)
 
     assert error.value.status_code == 422
     assert error.value.detail == "Height is required to calculate food recommendations"
@@ -330,7 +408,12 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
 
     with api_db_session() as db:
         result = await consume.consume_foods(
-            ConsumeRequestDto(user_id=1, food_id=3, meal_type=MealType.BREAKFAST),
+            ConsumeRequestDto(
+                user_id=1,
+                food_id=3,
+                meal_type=MealType.BREAKFAST,
+                portion_g=250,
+            ),
             db=db,
         )
         logs = await consume.get_consume_logs(db=db, mealtype=None)
@@ -359,6 +442,8 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
         "type_id": 1,
     }
     assert result.data.meal_type == MealType.BREAKFAST
+    assert result.data.portion_g == 250
+    assert result.data.consumed_at is not None
     assert [log.id for log in logs.data.items] == [1, 2, 3, 4, 5]
     assert [log.id for log in breakfast_logs.data.items] == [1, 2, 4, 5]
     assert not hasattr(logs.data, "next_cursor")

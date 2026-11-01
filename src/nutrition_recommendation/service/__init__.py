@@ -4,7 +4,14 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from nutrition_recommendation.service.middleware.jwt_auth import JWTAuthMiddleware
-from nutrition_recommendation.service.routes import allergens, auth, consume, foods, profile
+from nutrition_recommendation.service.routes import (
+    allergens,
+    auth,
+    consume,
+    foods,
+    profile,
+    recommendations,
+)
 
 app = FastAPI(title="Nutrition Recommendation API", version="0.1.0")
 app.add_middleware(JWTAuthMiddleware)
@@ -43,6 +50,11 @@ async def unexpected_exception_handler(request: Request, exc: Exception) -> JSON
 app.include_router(auth.router, prefix="/auth", tags=["Auth"])
 app.include_router(allergens.router, prefix="/allergens", tags=["Allergens"])
 app.include_router(foods.router, prefix="/foods", tags=["Foods"])
+app.include_router(
+    recommendations.router,
+    prefix="/foods",
+    tags=["Recommendations"],
+)
 app.include_router(consume.router, prefix="/consume", tags=["Consume"])
 app.include_router(profile.router, prefix="/user", tags=["Profile"])
 

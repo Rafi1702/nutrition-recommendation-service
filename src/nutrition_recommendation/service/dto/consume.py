@@ -1,4 +1,6 @@
-from pydantic import BaseModel, ConfigDict
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from nutrition_recommendation.service.dto.food import FoodResponseDto
 from nutrition_recommendation.storage.models.consume import MealType
@@ -10,6 +12,7 @@ class ConsumeRequestDto(BaseModel):
     user_id: int
     food_id: int
     meal_type: MealType
+    portion_g: float = Field(default=100.0, gt=0)
 
 
 class ConsumeLogDto(BaseModel):
@@ -19,6 +22,8 @@ class ConsumeLogDto(BaseModel):
     user_id: int
     food: FoodResponseDto
     meal_type: MealType
+    portion_g: float
+    consumed_at: datetime | None
 
 
 class ConsumeLogsDataDto(BaseModel):

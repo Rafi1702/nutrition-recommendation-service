@@ -138,3 +138,60 @@ class AllergenRuleEngine:
                 return False, f"Tidak aman: Teks komposisi menyebutkan '{allergen}'"
 
         return True, "Aman dikonsumsi"
+
+
+#         import numpy as np
+# from  
+
+# def balance_multi_food_portions(remaining_macros, selected_foods):
+#     """
+#     Finds the perfect combination of portions for foods to match target macros.
+#     """
+#     # Matrix A: Columns are foods, rows are P, C, F per 1 gram
+#     A = np.array([
+#         [f['protein']/100, f['carbs']/100, f['fat']/100] for f in selected_foods
+#     ]).T
+    
+#     b = np.array([
+#         remaining_macros['protein'], 
+#         remaining_macros['carbs'], 
+#         remaining_macros['fat']
+#     ])
+    
+#     # Solve for portion weights (in grams), bounded between 0 and 500g
+#     result = lsq_linear(A, b, bounds=(0, 500))
+    
+#     portions = {}
+#     for idx, food in enumerate(selected_foods):
+#         portions[food['name']] = round(result.x[idx], 1)
+        
+#     return portions
+
+# # ==========================================
+# # MOCK INPUT DATA
+# # ==========================================
+# user_remaining_macros = {
+#     'protein': 25.0,  # Target P
+#     'carbs': 30.0,    # Target C
+#     'fat': 2.0        # Target F
+# }
+
+# mock_food_database = [
+#     {
+#         'name': 'Boneless Chicken Breast',
+#         'protein': 31.0,  # per 100g
+#         'carbs': 0.0,     # per 100g
+#         'fat': 3.6        # per 100g
+#     },
+#     {
+#         'name': 'Cooked White Rice',
+#         'protein': 2.7,   # per 100g
+#         'carbs': 28.0,    # per 100g
+#         'fat': 0.3        # per 100g
+#     }
+# ]
+
+# # Run the algorithm
+# recommended_portions = balance_multi_food_portions(user_remaining_macros, mock_food_database)
+# print("Recommended Portions:", recommended_portions)
+
