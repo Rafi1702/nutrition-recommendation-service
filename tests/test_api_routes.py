@@ -21,7 +21,7 @@ from nutrition_recommendation.service.routes import (
     recommendations,
 )
 from nutrition_recommendation.service.routes.food_rules import (
-    NutritionNeedsFoodRecommender,
+    find_best_portions,
 )
 from nutrition_recommendation.service import utils
 from nutrition_recommendation.storage.db import Base
@@ -185,7 +185,9 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
 
     request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db:
-        result = await recommendations.recommend_foods(request=request, db=db)
+        result = await recommendations.recommend_foods(
+            request=request, db=db, cursor=None, limit=20
+        )
         user_profile = (
             db.query(UserProfileEntity)
             .filter(UserProfileEntity.account_id == account_id)
@@ -248,6 +250,100 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
 
 
 @pytest.mark.asyncio
+async def test_food_recommendations_paginate_and_filter_food_names_by_allergen(
+    api_db_session,
+):
+    with api_db_session() as session:
+        account = AccountEntity(username="paginated-recommendation-user")
+        milk = AllergensEntity(name="milk")
+        session.add_all([account, milk])
+        session.flush()
+        user_profile = UserProfileEntity(
+            birth=datetime(1996, 1, 1),
+            gender="male",
+            weight=70,
+            height=175,
+            account_id=account.id,
+            allergens=[milk],
+        )
+        session.add(user_profile)
+        session.add_all(
+            [
+                FoodEntity(
+                    name="Milk shake",
+                    carbs=12,
+                    protein=8,
+                    fat=4,
+                    total_calories=120,
+                    water=5,
+                    group_id=1,
+                    type_id=1,
+                ),
+                FoodEntity(
+                    name="Rice",
+                    carbs=28,
+                    protein=3,
+                    fat=1,
+                    total_calories=130,
+                    water=5,
+                    group_id=1,
+                    type_id=1,
+                ),
+                FoodEntity(
+                    name="Chicken",
+                    carbs=0,
+                    protein=31,
+                    fat=4,
+                    total_calories=165,
+                    water=5,
+                    group_id=1,
+                    type_id=1,
+                ),
+                FoodEntity(
+                    name="Milk powder",
+                    carbs=10,
+                    protein=25,
+                    fat=26,
+                    total_calories=400,
+                    water=5,
+                    group_id=1,
+                    type_id=1,
+                ),
+            ]
+        )
+        session.commit()
+        account_id = account.id
+
+    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
+    with api_db_session() as db:
+        first_page = await recommendations.recommend_foods(
+            request=request, db=db, cursor=None, limit=2
+        )
+        second_page = await recommendations.recommend_foods(
+            request=request,
+            db=db,
+            cursor=first_page.data.next_cursor,
+            limit=2,
+        )
+
+    assert first_page.data.next_cursor == 2
+    assert first_page.data.has_more is True
+    assert {
+        recommendation.food.name
+        for meal in first_page.data.meals
+        for recommendation in meal.recommended_foods
+    } <= {"Rice"}
+
+    assert second_page.data.next_cursor is None
+    assert second_page.data.has_more is False
+    assert {
+        recommendation.food.name
+        for meal in second_page.data.meals
+        for recommendation in meal.recommended_foods
+    } <= {"Chicken"}
+
+
+@pytest.mark.asyncio
 async def test_food_recommendations_subtract_todays_consumed_portion(api_db_session):
     with api_db_session() as session:
         account = AccountEntity(username="remaining-nutrients-user")
@@ -288,7 +384,9 @@ async def test_food_recommendations_subtract_todays_consumed_portion(api_db_sess
 
     request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db:
-        result = await recommendations.recommend_foods(request=request, db=db)
+        result = await recommendations.recommend_foods(
+            request=request, db=db, cursor=None, limit=20
+        )
         user_profile = db.query(UserProfileEntity).filter_by(id=profile_id).one()
         breakfast = next(
             meal for meal in result.data.meals if meal.meal_type == "breakfast"
@@ -338,7 +436,7 @@ def test_recommender_scales_portion_to_profile_meal_need_and_ranks_by_cosine():
         type_id=1,
     )
 
-    result = NutritionNeedsFoodRecommender().find_best_portions(
+    result = find_best_portions(
         foods=[other_food, matching_food],
         user_profile=user_profile,
         meal_type="breakfast",
@@ -373,7 +471,9 @@ async def test_food_recommendations_require_profile_height(api_db_session):
 
     request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db, pytest.raises(HTTPException) as error:
-        await recommendations.recommend_foods(request=request, db=db)
+        await recommendations.recommend_foods(
+            request=request, db=db, cursor=None, limit=20
+        )
 
     assert error.value.status_code == 422
     assert error.value.detail == "Height is required to calculate food recommendations"

@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 import numpy as np
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from scipy.optimize import lsq_linear
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
@@ -18,6 +18,7 @@ from nutrition_recommendation.service.dto.food import (
     MealMacroTargetsDto,
     QuantifiedFoodNutrientsDto,
 )
+from nutrition_recommendation.service.routes.food_rules import AllergenRuleEngine
 from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import get_db
 from nutrition_recommendation.storage.models import (
@@ -170,6 +171,8 @@ def _recommend_meal_foods(
 async def recommend_foods(
     request: Request,
     db: Session = Depends(get_db),
+    cursor: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=20, gt=0, le=100),
 ) -> FoodRecommendationResponseDto:
     account_id = int(request.state.user_id)
     user_profile = (
@@ -190,17 +193,34 @@ async def recommend_foods(
             detail="Height is required to calculate food recommendations",
         )
 
-    foods = (
+    foods_query = (
         db.query(FoodEntity)
         .filter(FoodEntity.total_calories > 0)
         .order_by(FoodEntity.id)
-        .all()
     )
-    if not foods:
+    if cursor is not None:
+        foods_query = foods_query.filter(FoodEntity.id > cursor)
+
+    foods_with_extra = foods_query.limit(limit + 1).all()
+    has_more = len(foods_with_extra) > limit
+    foods_page = foods_with_extra[:limit]
+    if not foods_page and cursor is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No foods are available for recommendations",
         )
+
+    allergen_rules = AllergenRuleEngine()
+    user_allergens = [
+        allergen.name.lower() for allergen in user_profile.allergens
+    ]
+    foods = [
+        food
+        for food in foods_page
+        if allergen_rules.evaluate_food(
+            {"ingredients_text": food.name}, user_allergens
+        )[0]
+    ]
 
     meals = []
     for meal_name, meal_type in MEAL_TYPES:
@@ -233,5 +253,10 @@ async def recommend_foods(
 
     return FoodRecommendationResponseDto(
         message="Food recommendations retrieved successfully",
-        data=FoodRecommendationDataDto(user_id=account_id, meals=meals),
+        data=FoodRecommendationDataDto(
+            user_id=account_id,
+            meals=meals,
+            next_cursor=foods_page[-1].id if has_more and foods_page else None,
+            has_more=has_more,
+        ),
     )

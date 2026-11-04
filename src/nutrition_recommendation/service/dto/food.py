@@ -61,6 +61,8 @@ class MealFoodRecommendationDto(BaseModel):
 class FoodRecommendationDataDto(BaseModel):
     user_id: int
     meals: list[MealFoodRecommendationDto]
+    next_cursor: int | None
+    has_more: bool
 
 
 class FoodRecommendationResponseDto(ResponseDto[FoodRecommendationDataDto]):

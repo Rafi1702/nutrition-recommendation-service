@@ -26,81 +26,74 @@ class MealPortionMatches:
     recommendations: list[FoodPortionMatch]
 
 
-class NutritionNeedsFoodRecommender:
-    """Scale foods to meal calorie needs and rank macro profiles by cosine similarity."""
+def find_best_portions(
+    foods: list[FoodEntity],
+    user_profile: UserProfileEntity,
+    meal_type: str,
+) -> MealPortionMatches:
+    """Scale foods to meal calorie needs and rank macro profiles by similarity."""
+    if meal_type not in MEAL_TYPES:
+        raise ValueError(f"Unsupported meal type: {meal_type}")
 
-    def find_best_portions(
-        self,
-        foods: list[FoodEntity],
-        user_profile: UserProfileEntity,
-        meal_type: str,
-    ) -> MealPortionMatches:
-        if meal_type not in MEAL_TYPES:
-            raise ValueError(f"Unsupported meal type: {meal_type}")
+    target_calories = user_profile.get_daily_calorie_distribution()[meal_type]
+    if target_calories is None or target_calories <= 0:
+        raise ValueError(f"A positive calorie target is required for {meal_type}")
 
-        target_calories = user_profile.get_daily_calorie_distribution()[meal_type]
-        if target_calories is None or target_calories <= 0:
-            raise ValueError(f"A positive calorie target is required for {meal_type}")
+    target_macros = _macro_targets_for_calories(target_calories)
+    matches = []
+    for food in foods:
+        if food.total_calories <= 0:
+            continue
 
-        target_macros = self._macro_targets_for_calories(target_calories)
-        matches = []
-        for food in foods:
-            if food.total_calories <= 0:
-                continue
-
-            portion_g = (
-                target_calories
-                * FOOD_NUTRIENT_REFERENCE_G
-                / food.total_calories
-            )
-            quantified_macros = (
-                food.carbs * portion_g / FOOD_NUTRIENT_REFERENCE_G,
-                food.protein * portion_g / FOOD_NUTRIENT_REFERENCE_G,
-                food.fat * portion_g / FOOD_NUTRIENT_REFERENCE_G,
-            )
-            matches.append(
-                FoodPortionMatch(
-                    food=food,
-                    portion_g=portion_g,
-                    similarity_score=self._cosine_similarity(
-                        quantified_macros, target_macros
-                    ),
-                )
-            )
-
-        matches.sort(key=lambda match: (-match.similarity_score, match.food.id or 0))
-        return MealPortionMatches(
-            target_calories=target_calories,
-            target_macros=target_macros,
-            recommendations=matches[:RECOMMENDATIONS_PER_MEAL],
+        portion_g = (
+            target_calories * FOOD_NUTRIENT_REFERENCE_G / food.total_calories
         )
-
-    @staticmethod
-    def _macro_targets_for_calories(
-        target_calories: float,
-    ) -> tuple[float, float, float]:
-        return tuple(
-            target_calories * ratio / calories_per_gram
-            for ratio, calories_per_gram in zip(
-                MACRO_CALORIE_RATIOS, MACRO_CALORIES_PER_GRAM, strict=True
+        quantified_macros = (
+            food.carbs * portion_g / FOOD_NUTRIENT_REFERENCE_G,
+            food.protein * portion_g / FOOD_NUTRIENT_REFERENCE_G,
+            food.fat * portion_g / FOOD_NUTRIENT_REFERENCE_G,
+        )
+        matches.append(
+            FoodPortionMatch(
+                food=food,
+                portion_g=portion_g,
+                similarity_score=_cosine_similarity(
+                    quantified_macros, target_macros
+                ),
             )
         )
 
-    @staticmethod
-    def _cosine_similarity(
-        food_macros: tuple[float, float, float],
-        target_macros: tuple[float, float, float],
-    ) -> float:
-        food_magnitude = sqrt(sum(value**2 for value in food_macros))
-        target_magnitude = sqrt(sum(value**2 for value in target_macros))
-        if food_magnitude == 0 or target_magnitude == 0:
-            return 0.0
-        return sum(
-            food_value * target_value
-            for food_value, target_value in zip(
-                food_macros, target_macros, strict=True
-            )
-        ) / (food_magnitude * target_magnitude)
+    matches.sort(key=lambda match: (-match.similarity_score, match.food.id or 0))
+    return MealPortionMatches(
+        target_calories=target_calories,
+        target_macros=target_macros,
+        recommendations=matches[:RECOMMENDATIONS_PER_MEAL],
+    )
+
+
+def _macro_targets_for_calories(
+    target_calories: float,
+) -> tuple[float, float, float]:
+    return tuple(
+        target_calories * ratio / calories_per_gram
+        for ratio, calories_per_gram in zip(
+            MACRO_CALORIE_RATIOS, MACRO_CALORIES_PER_GRAM, strict=True
+        )
+    )
+
+
+def _cosine_similarity(
+    food_macros: tuple[float, float, float],
+    target_macros: tuple[float, float, float],
+) -> float:
+    food_magnitude = sqrt(sum(value**2 for value in food_macros))
+    target_magnitude = sqrt(sum(value**2 for value in target_macros))
+    if food_magnitude == 0 or target_magnitude == 0:
+        return 0.0
+    return sum(
+        food_value * target_value
+        for food_value, target_value in zip(food_macros, target_macros, strict=True)
+    ) / (food_magnitude * target_magnitude)
 
 class AllergenRuleEngine:
     def __init__(self):
@@ -194,4 +187,3 @@ class AllergenRuleEngine:
 # # Run the algorithm
 # recommended_portions = balance_multi_food_portions(user_remaining_macros, mock_food_database)
 # print("Recommended Portions:", recommended_portions)
-
