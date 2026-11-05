@@ -204,9 +204,9 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
     ]
     for meal in result.data.meals:
         assert meal.target_calories == expected_needs[meal.meal_type]
-        assert meal.target_macros.carbs_g == round(meal.target_calories * 0.5 / 4, 2)
-        assert meal.target_macros.protein_g == round(meal.target_calories * 0.2 / 4, 2)
-        assert meal.target_macros.fat_g == round(meal.target_calories * 0.3 / 9, 2)
+        assert meal.target_macros.carbs == round(meal.target_calories * 0.5 / 4, 2)
+        assert meal.target_macros.protein == round(meal.target_calories * 0.2 / 4, 2)
+        assert meal.target_macros.fat == round(meal.target_calories * 0.3 / 9, 2)
         assert 0 < len(meal.recommended_foods) <= 5
         assert all(recommendation.portion_g > 0 for recommendation in meal.recommended_foods)
         assert [
@@ -220,31 +220,31 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
             reverse=True,
         )
         assert sum(
-            recommendation.nutrients.carbs_g
+            recommendation.nutrients.carbs
             for recommendation in meal.recommended_foods
-        ) == pytest.approx(meal.target_macros.carbs_g, abs=0.1)
+        ) == pytest.approx(meal.target_macros.carbs, abs=0.1)
         assert sum(
-            recommendation.nutrients.protein_g
+            recommendation.nutrients.protein
             for recommendation in meal.recommended_foods
-        ) == pytest.approx(meal.target_macros.protein_g, abs=0.1)
+        ) == pytest.approx(meal.target_macros.protein, abs=0.1)
         assert sum(
-            recommendation.nutrients.fat_g
+            recommendation.nutrients.fat
             for recommendation in meal.recommended_foods
-        ) == pytest.approx(meal.target_macros.fat_g, abs=0.1)
+        ) == pytest.approx(meal.target_macros.fat, abs=0.1)
         matching_food = next(
             recommendation
             for recommendation in meal.recommended_foods
             if recommendation.food.name == "Macro match"
         )
         assert matching_food.similarity_score == 1
-        assert matching_food.nutrients.fibre_g is not None
-        assert matching_food.nutrients.carbs_g == round(
+        assert matching_food.nutrients.fibre is not None
+        assert matching_food.nutrients.carbs == round(
             15 * matching_food.portion_g / 100, 2
         )
-        assert matching_food.nutrients.fibre_g == round(
+        assert matching_food.nutrients.fibre == round(
             2 * matching_food.portion_g / 100, 2
         )
-        assert matching_food.nutrients.water_g == round(
+        assert matching_food.nutrients.water == round(
             5 * matching_food.portion_g / 100, 2
         )
 
@@ -394,13 +394,13 @@ async def test_food_recommendations_subtract_todays_consumed_portion(api_db_sess
         breakfast_target = user_profile.get_daily_calorie_distribution()["breakfast"]
 
     assert breakfast.target_calories == breakfast_target - 82.5
-    assert breakfast.target_macros.carbs_g == pytest.approx(
+    assert breakfast.target_macros.carbs == pytest.approx(
         round(breakfast_target * 0.5 / 4 - 10, 2)
     )
-    assert breakfast.target_macros.protein_g == pytest.approx(
+    assert breakfast.target_macros.protein == pytest.approx(
         round(breakfast_target * 0.2 / 4 - 5, 2)
     )
-    assert breakfast.target_macros.fat_g == pytest.approx(
+    assert breakfast.target_macros.fat == pytest.approx(
         round(breakfast_target * 0.3 / 9 - 2.5, 2)
     )
 

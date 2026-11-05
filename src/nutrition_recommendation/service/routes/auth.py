@@ -26,7 +26,7 @@ router = APIRouter()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 refresh_token_expiry = timedelta(hours=1)
-access_token_expiry = timedelta(seconds=60)
+access_token_expiry = timedelta(seconds=180)
 
 token = {
     "refresh_token": {

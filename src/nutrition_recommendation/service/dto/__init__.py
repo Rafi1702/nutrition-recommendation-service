@@ -13,6 +13,7 @@ from .consume import (
     ConsumeRequestDto,
 )
 from .food import (
+    FoodNutrientsDto,
     FoodListResponseDto,
     FoodPortionRecommendationDto,
     FoodRecommendationResponseDto,
@@ -41,6 +42,7 @@ __all__ = [
     "ConsumeLogsPageResponseDto",
     "ConsumeLogsResponseDto",
     "ConsumeRequestDto",
+    "FoodNutrientsDto",
     "FoodListResponseDto",
     "FoodPortionRecommendationDto",
     "FoodRecommendationResponseDto",

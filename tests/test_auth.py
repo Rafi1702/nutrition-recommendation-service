@@ -1,5 +1,8 @@
+from datetime import UTC, datetime, timedelta
+
+import jwt
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -8,6 +11,7 @@ from sqlalchemy.pool import StaticPool
 from nutrition_recommendation.service.dto.account import AccountRequestDto
 from nutrition_recommendation.service import app
 from nutrition_recommendation.service.routes import auth as auth_module
+from nutrition_recommendation.service.middleware import jwt_auth
 from nutrition_recommendation.storage.db import Base, get_db
 from nutrition_recommendation.storage.models.account import AccountEntity
 from nutrition_recommendation.storage.models.account_session import AccountSessionEntity
@@ -41,6 +45,7 @@ def auth_db_session(monkeypatch):
         "value",
         "test-refresh-secret-that-is-at-least-32-bytes",
     )
+    monkeypatch.setattr(jwt_auth, "SessionLocal", session_local, raising=False)
     yield session_local
 
 
@@ -189,6 +194,66 @@ def test_auth_middleware_errors_use_standard_response_shape():
 
     assert response.status_code == 401
     assert response.json() == {"message": "Not authenticated", "data": None}
+
+
+@pytest.mark.asyncio
+async def test_expired_access_token_revokes_refresh_session(auth_db_session, monkeypatch):
+    credentials = AccountRequestDto(
+        username="expired-access-user", password="test-password"
+    )
+    signup = await auth_module.signUp(credentials, db=auth_db_session())
+    signin = await auth_module.signIn(credentials, db=auth_db_session())
+    monkeypatch.setenv("ACCESS_TOKEN", auth_module.token["access_token"]["value"])
+    expired_access_token = jwt.encode(
+        {
+            "sub": str(signup.data.user.id),
+            "token_type": "access_token",
+            "exp": datetime.now(UTC) - timedelta(seconds=1),
+        },
+        auth_module.token["access_token"]["value"],
+        algorithm="HS256",
+    )
+
+    with TestClient(app) as client:
+        response = client.get(
+            "/foods/recommendations",
+            headers={"Authorization": f"Bearer {expired_access_token}"},
+        )
+
+    assert response.status_code == 401
+    with pytest.raises(HTTPException, match="Invalid or revoked refresh token"):
+        await auth_module.refresh_access_token(
+            signin.data.refresh_token, db=auth_db_session()
+        )
+
+
+@pytest.mark.asyncio
+async def test_protected_route_401_revokes_refresh_session(auth_db_session, monkeypatch):
+    credentials = AccountRequestDto(
+        username="unauthorized-access-user", password="test-password"
+    )
+    await auth_module.signUp(credentials, db=auth_db_session())
+    signin = await auth_module.signIn(credentials, db=auth_db_session())
+    monkeypatch.setenv("ACCESS_TOKEN", auth_module.token["access_token"]["value"])
+
+    unauthorized_app = FastAPI()
+    unauthorized_app.add_middleware(jwt_auth.JWTAuthMiddleware)
+
+    @unauthorized_app.get("/protected")
+    async def unauthorized_endpoint():
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    with TestClient(unauthorized_app) as client:
+        response = client.get(
+            "/protected",
+            headers={"Authorization": f"Bearer {signin.data.access_token}"},
+        )
+
+    assert response.status_code == 401
+    with pytest.raises(HTTPException, match="Invalid or revoked refresh token"):
+        await auth_module.refresh_access_token(
+            signin.data.refresh_token, db=auth_db_session()
+        )
 
 
 @pytest.mark.asyncio

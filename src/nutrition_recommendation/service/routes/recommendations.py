@@ -13,10 +13,10 @@ from nutrition_recommendation.service.dto import (
 from nutrition_recommendation.service.dto.food import (
     FoodPortionRecommendationDto,
     FoodRecommendationDataDto,
+    FoodNutrientsDto,
     FoodResponseDto,
     MealFoodRecommendationDto,
     MealMacroTargetsDto,
-    QuantifiedFoodNutrientsDto,
 )
 from nutrition_recommendation.service.routes.food_rules import AllergenRuleEngine
 from nutrition_recommendation.service.utils import async_error_handler
@@ -150,16 +150,16 @@ def _recommend_meal_foods(
                     2,
                 ),
                 similarity_score=round(similarity_score, 4),
-                nutrients=QuantifiedFoodNutrientsDto(
-                    carbs_g=round(food.carbs * portion_g / 100, 2),
-                    protein_g=round(food.protein * portion_g / 100, 2),
-                    fat_g=round(food.fat * portion_g / 100, 2),
-                    fibre_g=(
+                nutrients=FoodNutrientsDto(
+                    carbs=round(food.carbs * portion_g / 100, 2),
+                    protein=round(food.protein * portion_g / 100, 2),
+                    fat=round(food.fat * portion_g / 100, 2),
+                    fibre=(
                         round(food.fibre * portion_g / 100, 2)
                         if food.fibre is not None
                         else None
                     ),
-                    water_g=round(food.water * portion_g / 100, 2),
+                    water=round(food.water * portion_g / 100, 2),
                 ),
             )
         )
@@ -243,9 +243,9 @@ async def recommend_foods(
                 meal_type=meal_name,
                 target_calories=round(remaining_calories, 2),
                 target_macros=MealMacroTargetsDto(
-                    carbs_g=round(float(remaining_macros[0]), 2),
-                    protein_g=round(float(remaining_macros[1]), 2),
-                    fat_g=round(float(remaining_macros[2]), 2),
+                    carbs=round(float(remaining_macros[0]), 2),
+                    protein=round(float(remaining_macros[1]), 2),
+                    fat=round(float(remaining_macros[2]), 2),
                 ),
                 recommended_foods=_recommend_meal_foods(foods, remaining_macros),
             )
