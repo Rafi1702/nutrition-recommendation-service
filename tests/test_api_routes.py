@@ -197,12 +197,12 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
 
     assert result.message == "Food recommendations retrieved successfully"
     assert result.data.user_id == account_id
-    assert [meal.meal_type for meal in result.data.meals] == [
+    assert [meal.meal_type for meal in result.data.items] == [
         "breakfast",
         "lunch",
         "dinner",
     ]
-    for meal in result.data.meals:
+    for meal in result.data.items:
         assert meal.target_calories == expected_needs[meal.meal_type]
         assert meal.target_macros.carbs == round(meal.target_calories * 0.5 / 4, 2)
         assert meal.target_macros.protein == round(meal.target_calories * 0.2 / 4, 2)
@@ -247,6 +247,39 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
         assert matching_food.nutrients.water == round(
             5 * matching_food.portion_g / 100, 2
         )
+
+
+@pytest.mark.asyncio
+async def test_food_recommendations_return_empty_lists_when_no_foods_are_available(
+    api_db_session,
+):
+    with api_db_session() as session:
+        account = AccountEntity(username="no-food-recommendation-user")
+        session.add(account)
+        session.flush()
+        session.add(
+            UserProfileEntity(
+                birth=datetime(1996, 1, 1),
+                gender="male",
+                weight=70,
+                height=175,
+                account_id=account.id,
+            )
+        )
+        session.commit()
+        account_id = account.id
+
+    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
+    with api_db_session() as db:
+        result = await recommendations.recommend_foods(
+            request=request, db=db, cursor=None, limit=20
+        )
+
+    assert result.message == "Food recommendations retrieved successfully"
+    assert result.data.user_id == account_id
+    assert result.data.items == []
+    assert result.data.next_cursor is None
+    assert result.data.has_more is False
 
 
 @pytest.mark.asyncio
@@ -330,7 +363,7 @@ async def test_food_recommendations_paginate_and_filter_food_names_by_allergen(
     assert first_page.data.has_more is True
     assert {
         recommendation.food.name
-        for meal in first_page.data.meals
+        for meal in first_page.data.items
         for recommendation in meal.recommended_foods
     } <= {"Rice"}
 
@@ -338,7 +371,7 @@ async def test_food_recommendations_paginate_and_filter_food_names_by_allergen(
     assert second_page.data.has_more is False
     assert {
         recommendation.food.name
-        for meal in second_page.data.meals
+        for meal in second_page.data.items
         for recommendation in meal.recommended_foods
     } <= {"Chicken"}
 
@@ -389,7 +422,7 @@ async def test_food_recommendations_subtract_todays_consumed_portion(api_db_sess
         )
         user_profile = db.query(UserProfileEntity).filter_by(id=profile_id).one()
         breakfast = next(
-            meal for meal in result.data.meals if meal.meal_type == "breakfast"
+            meal for meal in result.data.items if meal.meal_type == "breakfast"
         )
         breakfast_target = user_profile.get_daily_calorie_distribution()["breakfast"]
 

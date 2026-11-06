@@ -204,11 +204,6 @@ async def recommend_foods(
     foods_with_extra = foods_query.limit(limit + 1).all()
     has_more = len(foods_with_extra) > limit
     foods_page = foods_with_extra[:limit]
-    if not foods_page and cursor is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No foods are available for recommendations",
-        )
 
     allergen_rules = AllergenRuleEngine()
     user_allergens = [
@@ -221,6 +216,16 @@ async def recommend_foods(
             {"ingredients_text": food.name}, user_allergens
         )[0]
     ]
+    if not foods:
+        return FoodRecommendationResponseDto(
+            message="Food recommendations retrieved successfully",
+            data=FoodRecommendationDataDto(
+                user_id=account_id,
+                items=[],
+                next_cursor=foods_page[-1].id if has_more and foods_page else None,
+                has_more=has_more,
+            ),
+        )
 
     meals = []
     for meal_name, meal_type in MEAL_TYPES:
@@ -255,7 +260,7 @@ async def recommend_foods(
         message="Food recommendations retrieved successfully",
         data=FoodRecommendationDataDto(
             user_id=account_id,
-            meals=meals,
+            items=meals,
             next_cursor=foods_page[-1].id if has_more and foods_page else None,
             has_more=has_more,
         ),

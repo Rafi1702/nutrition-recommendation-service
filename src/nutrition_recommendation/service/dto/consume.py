@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from nutrition_recommendation.service.dto.food import FoodResponseDto
 from nutrition_recommendation.storage.models.consume import MealType
 
-from .response import ResponseDto
+from .response import CursorPageDataDto, ResponseDto
 
 
 class ConsumeRequestDto(BaseModel):
@@ -30,9 +30,8 @@ class ConsumeLogsDataDto(BaseModel):
     items: list[ConsumeLogDto]
 
 
-class ConsumeLogsPageDataDto(ConsumeLogsDataDto):
-    next_cursor: int | None
-    has_more: bool
+class ConsumeLogsPageDataDto(CursorPageDataDto[ConsumeLogDto]):
+    pass
 
 
 class ConsumeLogsResponseDto(ResponseDto[ConsumeLogsDataDto]):

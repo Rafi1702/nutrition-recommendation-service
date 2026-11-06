@@ -25,7 +25,7 @@ from nutrition_recommendation.storage.models import AccountEntity, AccountSessio
 router = APIRouter()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-refresh_token_expiry = timedelta(hours=1)
+refresh_token_expiry = timedelta(days=7)
 access_token_expiry = timedelta(seconds=180)
 
 token = {

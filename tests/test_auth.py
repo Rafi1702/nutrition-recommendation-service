@@ -79,6 +79,21 @@ async def test_signin_verifies_password_and_returns_token(auth_db_session):
 
 
 @pytest.mark.asyncio
+async def test_refresh_token_expires_seven_days_after_signin(auth_db_session):
+    credentials = AccountRequestDto(
+        username="seven-day-refresh-user",
+        password="seven-day-refresh-password",
+    )
+    await auth_module.signUp(credentials, db=auth_db_session())
+
+    issued_at = datetime.now(UTC)
+    result = await auth_module.signIn(credentials, db=auth_db_session())
+    expires_at = datetime.fromisoformat(result.data.refresh_expires_at)
+
+    assert timedelta(days=7) <= expires_at - issued_at < timedelta(days=7, seconds=5)
+
+
+@pytest.mark.asyncio
 async def test_signin_replaces_existing_refresh_session_and_signup_creates_none(auth_db_session):
     credentials = AccountRequestDto(username="session-user", password="p@ssword123")
     await auth_module.signUp(credentials, db=auth_db_session())

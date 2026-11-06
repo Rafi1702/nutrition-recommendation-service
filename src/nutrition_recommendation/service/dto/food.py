@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .response import ResponseDto
+from .response import CursorPageDataDto, ResponseDto
 
 
 class FoodNutrientsDto(BaseModel):
@@ -27,10 +27,8 @@ class FoodResponseDto(BaseModel):
     type_id: int
 
 
-class FoodListDataDto(BaseModel):
-    items: list[FoodResponseDto]
-    next_cursor: int | None
-    has_more: bool
+class FoodListDataDto(CursorPageDataDto[FoodResponseDto]):
+    pass
 
 
 class FoodListResponseDto(ResponseDto[FoodListDataDto]):
@@ -60,11 +58,8 @@ class MealFoodRecommendationDto(BaseModel):
     recommended_foods: list[FoodPortionRecommendationDto]
 
 
-class FoodRecommendationDataDto(BaseModel):
+class FoodRecommendationDataDto(CursorPageDataDto[MealFoodRecommendationDto]):
     user_id: int
-    meals: list[MealFoodRecommendationDto]
-    next_cursor: int | None
-    has_more: bool
 
 
 class FoodRecommendationResponseDto(ResponseDto[FoodRecommendationDataDto]):
