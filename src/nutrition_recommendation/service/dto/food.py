@@ -36,6 +36,7 @@ class FoodListResponseDto(ResponseDto[FoodListDataDto]):
 
 
 class FoodPortionRecommendationDto(BaseModel):
+    meal_type: Literal["breakfast", "lunch", "dinner"]
     food: FoodResponseDto
     portion_g: float
     estimated_calories: float
@@ -45,20 +46,7 @@ class FoodPortionRecommendationDto(BaseModel):
     )
 
 
-class MealMacroTargetsDto(BaseModel):
-    carbs: float
-    protein: float
-    fat: float
-
-
-class MealFoodRecommendationDto(BaseModel):
-    meal_type: Literal["breakfast", "lunch", "dinner"]
-    target_calories: float
-    target_macros: MealMacroTargetsDto
-    recommended_foods: list[FoodPortionRecommendationDto]
-
-
-class FoodRecommendationDataDto(CursorPageDataDto[MealFoodRecommendationDto]):
+class FoodRecommendationDataDto(CursorPageDataDto[FoodPortionRecommendationDto]):
     user_id: int
 
 

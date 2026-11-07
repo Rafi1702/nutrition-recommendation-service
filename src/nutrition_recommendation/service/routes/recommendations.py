@@ -15,8 +15,6 @@ from nutrition_recommendation.service.dto.food import (
     FoodRecommendationDataDto,
     FoodNutrientsDto,
     FoodResponseDto,
-    MealFoodRecommendationDto,
-    MealMacroTargetsDto,
 )
 from nutrition_recommendation.service.routes.food_rules import AllergenRuleEngine
 from nutrition_recommendation.service.utils import async_error_handler
@@ -34,7 +32,7 @@ FOOD_NUTRIENT_REFERENCE_G = 100
 MACRO_CALORIE_RATIOS = (0.5, 0.2, 0.3)
 MACRO_CALORIES_PER_GRAM = (4, 4, 9)
 MAX_PORTION_G = 1000
-RECOMMENDATIONS_PER_MEAL = 5
+RECOMMENDATIONS_PER_MEAL = 10
 MealName = Literal["breakfast", "lunch", "dinner"]
 MEAL_TYPES: tuple[tuple[MealName, MealType], ...] = (
     ("breakfast", MealType.BREAKFAST),
@@ -63,11 +61,11 @@ def _cosine_similarity(food_macros: np.ndarray, target_macros: np.ndarray) -> fl
     return float(np.dot(food_macros, target_macros) / (food_magnitude * target_magnitude))
 
 
-def _today_consumed_nutrients(
+def _today_consumed_macros(
     db: Session,
     profile_id: int,
     meal_type: MealType,
-) -> tuple[float, np.ndarray]:
+) -> np.ndarray:
     today = datetime.now(UTC).date().isoformat()
     consumes = (
         db.query(ConsumeEntity)
@@ -80,21 +78,20 @@ def _today_consumed_nutrients(
         .all()
     )
 
-    calories = 0.0
     macros = np.zeros(3, dtype=float)
     for consume in consumes:
         scale = consume.portion_g / FOOD_NUTRIENT_REFERENCE_G
-        calories += consume.food.total_calories * scale
         macros += np.array(
             (consume.food.carbs, consume.food.protein, consume.food.fat),
             dtype=float,
         ) * scale
-    return calories, macros
+    return macros
 
 
 def _recommend_meal_foods(
     foods: list[FoodEntity],
     remaining_macros: np.ndarray,
+    meal_type: MealName,
 ) -> list[FoodPortionRecommendationDto]:
     if not np.any(remaining_macros > 0):
         return []
@@ -141,6 +138,7 @@ def _recommend_meal_foods(
             continue
         recommendations.append(
             FoodPortionRecommendationDto(
+                meal_type=meal_type,
                 food=FoodResponseDto.model_validate(food),
                 portion_g=round(float(portion_g), 2),
                 estimated_calories=round(
@@ -227,7 +225,7 @@ async def recommend_foods(
             ),
         )
 
-    meals = []
+    meal_recommendations: list[FoodPortionRecommendationDto] = []
     for meal_name, meal_type in MEAL_TYPES:
         target_calories = meal_needs[meal_name]
         if target_calories is None or target_calories <= 0:
@@ -237,30 +235,20 @@ async def recommend_foods(
             )
 
         target_macros = _macro_targets_for_calories(target_calories)
-        consumed_calories, consumed_macros = _today_consumed_nutrients(
+        consumed_macros = _today_consumed_macros(
             db, user_profile.id, meal_type
         )
-        remaining_calories = max(0.0, target_calories - consumed_calories)
         remaining_macros = np.maximum(0.0, target_macros - consumed_macros)
 
-        meals.append(
-            MealFoodRecommendationDto(
-                meal_type=meal_name,
-                target_calories=round(remaining_calories, 2),
-                target_macros=MealMacroTargetsDto(
-                    carbs=round(float(remaining_macros[0]), 2),
-                    protein=round(float(remaining_macros[1]), 2),
-                    fat=round(float(remaining_macros[2]), 2),
-                ),
-                recommended_foods=_recommend_meal_foods(foods, remaining_macros),
-            )
+        meal_recommendations.extend(
+            _recommend_meal_foods(foods, remaining_macros, meal_name)
         )
 
     return FoodRecommendationResponseDto(
         message="Food recommendations retrieved successfully",
         data=FoodRecommendationDataDto(
             user_id=account_id,
-            items=meals,
+            items=meal_recommendations,
             next_cursor=foods_page[-1].id if has_more and foods_page else None,
             has_more=has_more,
         ),
