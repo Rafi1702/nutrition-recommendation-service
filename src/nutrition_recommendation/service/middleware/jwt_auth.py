@@ -22,16 +22,6 @@ def _account_id_from_payload(payload: dict) -> int | None:
     return account_id if account_id > 0 else None
 
 
-def _revoke_account_session(account_id: int) -> None:
-    with SessionLocal() as session:
-        (
-            session.query(AccountSessionEntity)
-            .filter(AccountSessionEntity.account_id == account_id)
-            .delete(synchronize_session=False)
-        )
-        session.commit()
-
-
 class JWTAuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         path = request.url.path
@@ -61,18 +51,6 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         try:
             payload = jwt.decode(access_token, secret, algorithms=["HS256"])
         except jwt.ExpiredSignatureError:
-            try:
-                expired_payload = jwt.decode(
-                    access_token,
-                    secret,
-                    algorithms=["HS256"],
-                    options={"verify_exp": False},
-                )
-            except jwt.InvalidTokenError:
-                expired_payload = {}
-            account_id = _account_id_from_payload(expired_payload)
-            if account_id is not None:
-                _revoke_account_session(account_id)
             return JSONResponse(
                 status_code=401,
                 content={"message": "Invalid or expired access token", "data": None},
@@ -112,7 +90,4 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
                 )
 
         request.state.user_id = str(account_id)
-        response = await call_next(request)
-        if response.status_code == 401:
-            _revoke_account_session(account_id)
-        return response
+        return await call_next(request)

@@ -212,7 +212,9 @@ def test_auth_middleware_errors_use_standard_response_shape():
 
 
 @pytest.mark.asyncio
-async def test_expired_access_token_revokes_refresh_session(auth_db_session, monkeypatch):
+async def test_expired_access_token_does_not_revoke_refresh_session(
+    auth_db_session, monkeypatch
+):
     credentials = AccountRequestDto(
         username="expired-access-user", password="test-password"
     )
@@ -234,16 +236,24 @@ async def test_expired_access_token_revokes_refresh_session(auth_db_session, mon
             "/foods/recommendations",
             headers={"Authorization": f"Bearer {expired_access_token}"},
         )
+        refresh_response = client.post(
+            "/auth/refresh_token",
+            json={"refresh_token": signin.data.refresh_token},
+        )
 
     assert response.status_code == 401
-    with pytest.raises(HTTPException, match="Invalid or revoked refresh token"):
-        await auth_module.refresh_access_token(
-            signin.data.refresh_token, db=auth_db_session()
-        )
+    assert refresh_response.status_code == 200
+    assert refresh_response.json()["data"]["access_token"]
+    assert (
+        refresh_response.json()["data"]["refresh_token"]
+        != signin.data.refresh_token
+    )
 
 
 @pytest.mark.asyncio
-async def test_protected_route_401_revokes_refresh_session(auth_db_session, monkeypatch):
+async def test_protected_route_401_does_not_revoke_refresh_session(
+    auth_db_session, monkeypatch
+):
     credentials = AccountRequestDto(
         username="unauthorized-access-user", password="test-password"
     )
@@ -265,10 +275,10 @@ async def test_protected_route_401_revokes_refresh_session(auth_db_session, monk
         )
 
     assert response.status_code == 401
-    with pytest.raises(HTTPException, match="Invalid or revoked refresh token"):
-        await auth_module.refresh_access_token(
-            signin.data.refresh_token, db=auth_db_session()
-        )
+    refreshed = await auth_module.refresh_access_token(
+        signin.data.refresh_token, db=auth_db_session()
+    )
+    assert refreshed.data.refresh_token != signin.data.refresh_token
 
 
 @pytest.mark.asyncio
