@@ -13,6 +13,7 @@ from nutrition_recommendation.service.dto.consume import (
     ConsumeLogDto,
     ConsumeLogsDataDto,
     ConsumeLogsPageDataDto,
+    ConsumeMealLogsDto,
 )
 from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import get_db
@@ -24,6 +25,44 @@ from nutrition_recommendation.storage.models import (
 )
 
 router = APIRouter()
+
+
+def _group_consume_logs(
+    consumes: list[ConsumeEntity],
+    meal_types: list[MealType] | None = None,
+) -> list[ConsumeMealLogsDto]:
+    grouped: dict[MealType, list[ConsumeLogDto]] = {
+        meal_type: [] for meal_type in meal_types or []
+    }
+    for consume in consumes:
+        grouped.setdefault(consume.meal_type, []).append(
+            ConsumeLogDto.model_validate(consume)
+        )
+
+    return [
+        ConsumeMealLogsDto(meal_type=meal_type, consumes=meal_consumes)
+        for meal_type, meal_consumes in grouped.items()
+    ]
+
+
+def _parse_meal_type(value: str | MealType) -> MealType:
+    if isinstance(value, MealType):
+        return value
+
+    normalized_value = value.strip().upper()
+    if normalized_value in MealType.__members__:
+        return MealType[normalized_value]
+
+    try:
+        return MealType(int(normalized_value))
+    except ValueError as error:
+        allowed_values = ", ".join(
+            [*MealType.__members__, *(str(meal_type.value) for meal_type in MealType)]
+        )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid mealtype. Expected one of: {allowed_values}",
+        ) from error
 
 
 @router.get("/", response_model=ConsumeLogsResponseDto)
@@ -40,29 +79,57 @@ async def get_consume_logs(
     return ConsumeLogsResponseDto(
         message="Consumption logs retrieved successfully",
         data=ConsumeLogsDataDto(
-            items=[ConsumeLogDto.model_validate(consume) for consume in consumes]
+            items=_group_consume_logs(consumes)
         ),
     )
 
 
-@router.get("/me", response_model=ConsumeLogsResponseDto)
+@router.get("/me", response_model=ConsumeLogsPageResponseDto)
 @async_error_handler
 async def get_user_consume_logs(
     request: Request,
+    meal_type: str = Query(
+        ...,
+        description="Meal type name (BREAKFAST, LUNCH, DINNER) or value (1, 2, 3)",
+    ),
+    consumed_at: date | None = Query(default=None, alias="consumedAt"),
+    cursor: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=20, gt=0, le=100),
     db: Session = Depends(get_db),
-    mealtype: MealType | None = None,
-) -> ConsumeLogsResponseDto:
-    current_user_id = int(request.state.user_id)
+) -> ConsumeLogsPageResponseDto:
+    account_id = int(request.state.user_id)
+    requested_meal_type = _parse_meal_type(meal_type)
+    user_profile = (
+        db.query(UserProfileEntity)
+        .filter(UserProfileEntity.account_id == account_id)
+        .first()
+    )
+    if user_profile is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User profile not found",
+        )
 
-    query = db.query(ConsumeEntity).filter(ConsumeEntity.user_id == current_user_id)
-    if mealtype is not None:
-        query = query.filter(ConsumeEntity.meal_type == mealtype)
+    query = db.query(ConsumeEntity).filter(
+        ConsumeEntity.user_id == user_profile.id,
+        ConsumeEntity.meal_type == requested_meal_type,
+    )
+    if consumed_at is not None:
+        query = query.filter(
+            func.date(ConsumeEntity.consumed_at) == consumed_at.isoformat()
+        )
+    if cursor is not None:
+        query = query.filter(ConsumeEntity.id > cursor)
 
-    consumes = query.order_by(ConsumeEntity.id).all()
-    return ConsumeLogsResponseDto(
+    consumes = query.order_by(ConsumeEntity.id).limit(limit + 1).all()
+    has_more = len(consumes) > limit
+    page = consumes[:limit]
+    return ConsumeLogsPageResponseDto(
         message="Consumption logs retrieved successfully",
-        data=ConsumeLogsDataDto(
-            items=[ConsumeLogDto.model_validate(consume) for consume in consumes]
+        data=ConsumeLogsPageDataDto(
+            items=_group_consume_logs(page, [requested_meal_type]),
+            next_cursor=page[-1].id if has_more and page else None,
+            has_more=has_more,
         ),
     )
 
@@ -89,7 +156,7 @@ async def filter_consume_logs(
     return ConsumeLogsPageResponseDto(
         message="Consumption logs retrieved successfully",
         data=ConsumeLogsPageDataDto(
-            items=[ConsumeLogDto.model_validate(consume) for consume in page],
+            items=_group_consume_logs(page, [meal_type]),
             next_cursor=page[-1].id if has_more and page else None,
             has_more=has_more,
         ),
@@ -116,13 +183,16 @@ async def consume_foods(
         )
     profile_id = user_profile.id
 
+    requested_food_ids = {
+        food_id for meal in consume_request.meals for food_id in meal.food_ids
+    }
     foods = (
         db.query(FoodEntity.id)
-        .filter(FoodEntity.id.in_(set(consume_request.food_ids)))
+        .filter(FoodEntity.id.in_(requested_food_ids))
         .all()
     )
     found_food_ids = {food_id for (food_id,) in foods}
-    missing_food_ids = set(consume_request.food_ids) - found_food_ids
+    missing_food_ids = requested_food_ids - found_food_ids
     if missing_food_ids:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -135,42 +205,51 @@ async def consume_foods(
         time.min,
         tzinfo=UTC,
     )
+    meal_types = [meal.meal_type for meal in consume_request.meals]
 
     try:
         existing_consumes = (
             db.query(ConsumeEntity)
             .filter(
                 ConsumeEntity.user_id == profile_id,
-                ConsumeEntity.meal_type == consume_request.meal_type,
+                ConsumeEntity.meal_type.in_(meal_types),
                 func.date(ConsumeEntity.consumed_at) == consumed_date,
             )
             .order_by(ConsumeEntity.id)
             .all()
         )
-        requested_food_ids = list(dict.fromkeys(consume_request.food_ids))
-        shared_count = min(len(existing_consumes), len(requested_food_ids))
-        for consume, food_id in zip(
-            existing_consumes[:shared_count],
-            requested_food_ids[:shared_count],
-            strict=True,
-        ):
-            consume.food_id = food_id
-            consume.portion_g = consume_request.portion_g
-            consume.consumed_at = consumed_at
+        consumes_by_meal: dict[MealType, list[ConsumeEntity]] = {
+            meal_type: [] for meal_type in meal_types
+        }
+        for existing_consume in existing_consumes:
+            consumes_by_meal[existing_consume.meal_type].append(existing_consume)
 
-        for consume in existing_consumes[shared_count:]:
-            db.delete(consume)
+        for meal in consume_request.meals:
+            meal_consumes = consumes_by_meal[meal.meal_type]
+            unique_food_ids = list(dict.fromkeys(meal.food_ids))
+            shared_count = min(len(meal_consumes), len(unique_food_ids))
+            for existing_consume, food_id in zip(
+                meal_consumes[:shared_count],
+                unique_food_ids[:shared_count],
+                strict=True,
+            ):
+                existing_consume.food_id = food_id
+                existing_consume.portion_g = consume_request.portion_g
+                existing_consume.consumed_at = consumed_at
 
-        db.add_all(
-            ConsumeEntity(
-                user_id=profile_id,
-                food_id=food_id,
-                meal_type=consume_request.meal_type,
-                portion_g=consume_request.portion_g,
-                consumed_at=consumed_at,
+            for existing_consume in meal_consumes[shared_count:]:
+                db.delete(existing_consume)
+
+            db.add_all(
+                ConsumeEntity(
+                    user_id=profile_id,
+                    food_id=food_id,
+                    meal_type=meal.meal_type,
+                    portion_g=consume_request.portion_g,
+                    consumed_at=consumed_at,
+                )
+                for food_id in unique_food_ids[shared_count:]
             )
-            for food_id in requested_food_ids[shared_count:]
-        )
         db.commit()
     except Exception:
         db.rollback()
@@ -181,15 +260,17 @@ async def consume_foods(
         .options(joinedload(ConsumeEntity.food))
         .filter(
             ConsumeEntity.user_id == profile_id,
-            ConsumeEntity.meal_type == consume_request.meal_type,
+            ConsumeEntity.meal_type.in_(meal_types),
             func.date(ConsumeEntity.consumed_at) == consumed_date,
         )
         .order_by(ConsumeEntity.id)
         .all()
     )
+    meal_order = {meal_type: index for index, meal_type in enumerate(meal_types)}
+    consumes.sort(key=lambda consume: (meal_order[consume.meal_type], consume.id))
     return ConsumeLogsResponseDto(
         message="Consumption logs updated successfully.",
         data=ConsumeLogsDataDto(
-            items=[ConsumeLogDto.model_validate(consume) for consume in consumes]
+            items=_group_consume_logs(consumes, meal_types)
         ),
     )

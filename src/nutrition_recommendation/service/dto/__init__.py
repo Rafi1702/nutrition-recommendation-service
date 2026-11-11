@@ -8,6 +8,8 @@ from .allergens import (
 from .consume import (
     ConsumeCreatedResponseDto,
     ConsumeLogDto,
+    ConsumeMealLogsDto,
+    ConsumeMealRequestDto,
     ConsumeLogsPageResponseDto,
     ConsumeLogsResponseDto,
     ConsumeRequestDto,
@@ -40,6 +42,8 @@ __all__ = [
     "AllergensResponseDto",
     "ConsumeCreatedResponseDto",
     "ConsumeLogDto",
+    "ConsumeMealLogsDto",
+    "ConsumeMealRequestDto",
     "ConsumeLogsPageResponseDto",
     "ConsumeLogsResponseDto",
     "ConsumeRequestDto",

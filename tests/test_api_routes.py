@@ -605,8 +605,9 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
     with api_db_session() as db:
         result = await consume.consume_foods(
             ConsumeRequestDto(
-                food_ids=[3, 2],
-                meal_type=MealType.BREAKFAST,
+                meals=[
+                    {"food_ids": [3, 2], "meal_type": MealType.BREAKFAST}
+                ],
                 portion_g=250,
                 consumed_at=consumed_date,
             ),
@@ -630,24 +631,131 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
         )
 
     assert result.message == "Consumption logs updated successfully."
-    assert [log.food.id for log in result.data.items] == [3, 2]
-    assert all(log.meal_type == MealType.BREAKFAST for log in result.data.items)
-    assert all(log.portion_g == 250 for log in result.data.items)
-    assert all(log.consumed_at is not None for log in result.data.items)
-    assert [log.food.id for log in logs.data.items] == [3, 2, 2]
-    assert [log.food.id for log in breakfast_logs.data.items] == [3, 2]
+    assert [
+        (group.meal_type, [log.food.id for log in group.consumes])
+        for group in result.data.items
+    ] == [(MealType.BREAKFAST, [3, 2])]
+    result_logs = result.data.items[0].consumes
+    assert all(log.portion_g == 250 for log in result_logs)
+    assert all(log.consumed_at is not None for log in result_logs)
+    assert [
+        (group.meal_type, [log.food.id for log in group.consumes])
+        for group in logs.data.items
+    ] == [
+        (MealType.BREAKFAST, [3, 2]),
+        (MealType.LUNCH, [2]),
+    ]
+    assert [
+        log.food.id for log in breakfast_logs.data.items[0].consumes
+    ] == [3, 2]
     assert not hasattr(logs.data, "next_cursor")
     assert not hasattr(logs.data, "has_more")
-    assert [log.food.id for log in filtered_first_page.data.items] == [3]
+    assert [
+        log.food.id
+        for log in filtered_first_page.data.items[0].consumes
+    ] == [3]
     assert filtered_first_page.data.has_more is True
-    assert [log.food.id for log in filtered_second_page.data.items] == [2]
+    assert [
+        log.food.id
+        for log in filtered_second_page.data.items[0].consumes
+    ] == [2]
     assert filtered_second_page.data.has_more is False
     assert filtered_second_page.data.next_cursor is None
     assert all(
-        log.meal_type == MealType.BREAKFAST
-        for log in filtered_first_page.data.items
-        + filtered_second_page.data.items
+        group.meal_type == MealType.BREAKFAST
+        for group in (
+            filtered_first_page.data.items + filtered_second_page.data.items
+        )
     )
+
+
+@pytest.mark.asyncio
+async def test_consume_post_batches_meals_and_food_ids(api_db_session):
+    consumed_at = datetime(2026, 1, 15, 12, tzinfo=UTC)
+    with api_db_session() as session:
+        account = AccountEntity(username="batch-consume-logs-user")
+        session.add(account)
+        session.flush()
+        profile = UserProfileEntity(
+            birth=datetime(1996, 1, 1),
+            gender="male",
+            weight=70,
+            height=175,
+            account_id=account.id,
+        )
+        session.add(profile)
+        session.add_all(
+            FoodEntity(
+                name=f"Batch food {food_id}",
+                carbs=1,
+                protein=2,
+                fat=3,
+                total_calories=4,
+                water=5,
+                group_id=1,
+                type_id=1,
+            )
+            for food_id in range(1, 6)
+        )
+        session.flush()
+        profile_id = profile.id
+        account_id = account.id
+        session.add_all(
+            [
+                ConsumeEntity(
+                    user_id=profile_id,
+                    food_id=1,
+                    meal_type=MealType.BREAKFAST,
+                    consumed_at=consumed_at,
+                ),
+                ConsumeEntity(
+                    user_id=profile_id,
+                    food_id=5,
+                    meal_type=MealType.DINNER,
+                    consumed_at=consumed_at,
+                ),
+            ]
+        )
+        session.commit()
+
+    with api_db_session() as db:
+        result = await consume.consume_foods(
+            ConsumeRequestDto(
+                meals=[
+                    {"meal_type": 1, "food_ids": [2, 3]},
+                    {"meal_type": 2, "food_ids": [4]},
+                ],
+                portion_g=250,
+                consumed_at=consumed_at.date().isoformat(),
+            ),
+            request=SimpleNamespace(
+                state=SimpleNamespace(user_id=str(account_id))
+            ),
+            db=db,
+        )
+        dinner_logs = (
+            db.query(ConsumeEntity)
+            .filter(
+                ConsumeEntity.user_id == profile_id,
+                ConsumeEntity.meal_type == MealType.DINNER,
+            )
+            .all()
+        )
+
+    assert [
+        (group.meal_type, [log.food.id for log in group.consumes])
+        for group in result.data.items
+    ] == [
+        (MealType.BREAKFAST, [2, 3]),
+        (MealType.LUNCH, [4]),
+    ]
+    assert all(
+        log.portion_g == 250
+        for group in result.data.items
+        for log in group.consumes
+    )
+    assert len(dinner_logs) == 1
+    assert dinner_logs[0].food_id == 5
 
 
 @pytest.mark.asyncio
@@ -702,8 +810,9 @@ async def test_consume_post_replaces_only_requested_meal_and_can_clear_it(
         with pytest.raises(HTTPException) as error:
             await consume.consume_foods(
                 ConsumeRequestDto(
-                    food_ids=[999],
-                    meal_type=MealType.BREAKFAST,
+                    meals=[
+                        {"food_ids": [999], "meal_type": MealType.BREAKFAST}
+                    ],
                 ),
                 request=SimpleNamespace(
                     state=SimpleNamespace(user_id=str(account_id))
@@ -723,8 +832,7 @@ async def test_consume_post_replaces_only_requested_meal_and_can_clear_it(
 
         result = await consume.consume_foods(
             ConsumeRequestDto(
-                food_ids=[],
-                meal_type=MealType.BREAKFAST,
+                meals=[{"food_ids": [], "meal_type": MealType.BREAKFAST}],
             ),
             request=SimpleNamespace(
                 state=SimpleNamespace(user_id=str(account_id))
@@ -740,7 +848,9 @@ async def test_consume_post_replaces_only_requested_meal_and_can_clear_it(
             .all()
         )
 
-    assert result.data.items == []
+    assert len(result.data.items) == 1
+    assert result.data.items[0].meal_type == MealType.BREAKFAST
+    assert result.data.items[0].consumes == []
     assert len(lunch_logs) == 1
     assert lunch_logs[0].food_id == 2
 
@@ -823,8 +933,7 @@ async def test_consume_post_updates_only_matching_meal_and_consumption_date(
     with api_db_session() as db:
         result = await consume.consume_foods(
             ConsumeRequestDto(
-                food_ids=[3],
-                meal_type=MealType.BREAKFAST,
+                meals=[{"food_ids": [3], "meal_type": MealType.BREAKFAST}],
                 consumed_at=consumed_date,
             ),
             request=SimpleNamespace(
@@ -840,9 +949,12 @@ async def test_consume_post_updates_only_matching_meal_and_consumption_date(
         )
 
     assert len(result.data.items) == 1
-    assert result.data.items[0].food.id == 3
-    assert result.data.items[0].id == existing_ids[0]
-    assert result.data.items[0].consumed_at.date() == consumed_at.date()
+    breakfast_logs = result.data.items[0].consumes
+    assert result.data.items[0].meal_type == MealType.BREAKFAST
+    assert len(breakfast_logs) == 1
+    assert breakfast_logs[0].food.id == 3
+    assert breakfast_logs[0].id == existing_ids[0]
+    assert breakfast_logs[0].consumed_at.date() == consumed_at.date()
     assert [
         (log.food_id, log.meal_type, log.consumed_at.date()) for log in all_logs
     ] == [
@@ -855,6 +967,31 @@ async def test_consume_post_updates_only_matching_meal_and_consumption_date(
 @pytest.mark.asyncio
 async def test_consume_logs_only_return_authenticated_users_records(api_db_session):
     with api_db_session() as session:
+        session.add(AccountEntity(username="consume-logs-no-profile"))
+        session.flush()
+        current_account = AccountEntity(username="consume-logs-current")
+        other_account = AccountEntity(username="consume-logs-other")
+        session.add_all([current_account, other_account])
+        session.flush()
+        current_profile = UserProfileEntity(
+            birth=datetime(1996, 1, 1),
+            gender="male",
+            weight=70,
+            height=175,
+            account_id=current_account.id,
+        )
+        other_profile = UserProfileEntity(
+            birth=datetime(1996, 1, 1),
+            gender="male",
+            weight=70,
+            height=175,
+            account_id=other_account.id,
+        )
+        session.add_all([current_profile, other_profile])
+        session.flush()
+        current_profile_id = current_profile.id
+        other_profile_id = other_profile.id
+        current_account_id = current_account.id
         session.add_all(
             FoodEntity(
                 name=f"Food {food_id}",
@@ -871,24 +1008,92 @@ async def test_consume_logs_only_return_authenticated_users_records(api_db_sessi
         session.flush()
         session.add_all(
             [
-                ConsumeEntity(user_id=1, food_id=1, meal_type=MealType.BREAKFAST),
-                ConsumeEntity(user_id=2, food_id=2, meal_type=MealType.BREAKFAST),
-                ConsumeEntity(user_id=1, food_id=3, meal_type=MealType.BREAKFAST),
+                ConsumeEntity(
+                    user_id=current_profile_id,
+                    food_id=1,
+                    meal_type=MealType.BREAKFAST,
+                    consumed_at=datetime(2026, 1, 15, tzinfo=UTC),
+                ),
+                ConsumeEntity(
+                    user_id=other_profile_id,
+                    food_id=2,
+                    meal_type=MealType.BREAKFAST,
+                    consumed_at=datetime(2026, 1, 15, tzinfo=UTC),
+                ),
+                ConsumeEntity(
+                    user_id=current_profile_id,
+                    food_id=3,
+                    meal_type=MealType.BREAKFAST,
+                    consumed_at=datetime(2026, 1, 16, tzinfo=UTC),
+                ),
             ]
         )
         session.commit()
 
-    request = SimpleNamespace(state=SimpleNamespace(user_id="1"))
+    request = SimpleNamespace(
+        state=SimpleNamespace(user_id=str(current_account_id))
+    )
     with api_db_session() as db:
         all_logs = await consume.get_consume_logs(db=db)
         filtered_logs = await consume.filter_consume_logs(
             db=db, meal_type=MealType.BREAKFAST, cursor=None, limit=20
         )
-        current_user_logs = await consume.get_user_consume_logs(request, db=db)
+        first_page = await consume.get_user_consume_logs(
+            request,
+            mealtype="BREAKFAST",
+            consumed_at=None,
+            cursor=None,
+            limit=1,
+            db=db,
+        )
+        second_page = await consume.get_user_consume_logs(
+            request,
+            mealtype="1",
+            consumed_at=None,
+            cursor=first_page.data.next_cursor,
+            limit=1,
+            db=db,
+        )
+        date_filtered = await consume.get_user_consume_logs(
+            request,
+            mealtype="BREAKFAST",
+            consumed_at=date(2026, 1, 15),
+            cursor=None,
+            limit=20,
+            db=db,
+        )
 
-    assert [log.user_id for log in all_logs.data.items] == [1, 2, 1]
-    assert [log.user_id for log in filtered_logs.data.items] == [1, 2, 1]
-    assert [log.user_id for log in current_user_logs.data.items] == [1, 1]
+    assert [
+        log.food.id
+        for group in all_logs.data.items
+        for log in group.consumes
+    ] == [1, 2, 3]
+    assert [
+        log.food.id
+        for group in filtered_logs.data.items
+        for log in group.consumes
+    ] == [1, 2, 3]
+    assert [
+        log.food.id
+        for group in first_page.data.items
+        for log in group.consumes
+    ] == [1]
+    assert first_page.data.has_more is True
+    assert first_page.data.next_cursor is not None
+    assert [
+        log.food.id
+        for group in second_page.data.items
+        for log in group.consumes
+    ] == [3]
+    assert second_page.data.has_more is False
+    assert second_page.data.next_cursor is None
+    assert [
+        log.food.id
+        for group in date_filtered.data.items
+        for log in group.consumes
+    ] == [1]
+    assert date_filtered.data.has_more is False
+    assert date_filtered.data.next_cursor is None
 
 
 @pytest.mark.asyncio
