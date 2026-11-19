@@ -170,6 +170,7 @@ async def consume_foods(
     request: Request,
     db: Session = Depends(get_db),
 ) -> ConsumeLogsResponseDto:
+    print(f"Received consume request: {consume_request}")
     account_id = int(request.state.user_id)
     user_profile = (
         db.query(UserProfileEntity)
@@ -208,38 +209,8 @@ async def consume_foods(
     meal_types = [meal.meal_type for meal in consume_request.meals]
 
     try:
-        existing_consumes = (
-            db.query(ConsumeEntity)
-            .filter(
-                ConsumeEntity.user_id == profile_id,
-                ConsumeEntity.meal_type.in_(meal_types),
-                func.date(ConsumeEntity.consumed_at) == consumed_date,
-            )
-            .order_by(ConsumeEntity.id)
-            .all()
-        )
-        consumes_by_meal: dict[MealType, list[ConsumeEntity]] = {
-            meal_type: [] for meal_type in meal_types
-        }
-        for existing_consume in existing_consumes:
-            consumes_by_meal[existing_consume.meal_type].append(existing_consume)
-
         for meal in consume_request.meals:
-            meal_consumes = consumes_by_meal[meal.meal_type]
             unique_food_ids = list(dict.fromkeys(meal.food_ids))
-            shared_count = min(len(meal_consumes), len(unique_food_ids))
-            for existing_consume, food_id in zip(
-                meal_consumes[:shared_count],
-                unique_food_ids[:shared_count],
-                strict=True,
-            ):
-                existing_consume.food_id = food_id
-                existing_consume.portion_g = consume_request.portion_g
-                existing_consume.consumed_at = consumed_at
-
-            for existing_consume in meal_consumes[shared_count:]:
-                db.delete(existing_consume)
-
             db.add_all(
                 ConsumeEntity(
                     user_id=profile_id,
@@ -248,7 +219,7 @@ async def consume_foods(
                     portion_g=consume_request.portion_g,
                     consumed_at=consumed_at,
                 )
-                for food_id in unique_food_ids[shared_count:]
+                for food_id in unique_food_ids
             )
         db.commit()
     except Exception:

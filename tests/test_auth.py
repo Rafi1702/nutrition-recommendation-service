@@ -15,6 +15,7 @@ from nutrition_recommendation.service.middleware import jwt_auth
 from nutrition_recommendation.storage.db import Base, get_db
 from nutrition_recommendation.storage.models.account import AccountEntity
 from nutrition_recommendation.storage.models.account_session import AccountSessionEntity
+from nutrition_recommendation.storage.models import FoodEntity, UserProfileEntity
 
 
 @pytest.fixture
@@ -298,3 +299,58 @@ async def test_foods_endpoint_uses_standard_response_shape(auth_db_session, monk
     assert response.json()["message"] == "Foods retrieved successfully"
     assert set(response.json()) == {"message", "data"}
     assert set(response.json()["data"]) == {"items", "next_cursor", "has_more"}
+
+
+@pytest.mark.asyncio
+async def test_consume_endpoint_accepts_meals_and_returns_grouped_logs(
+    auth_db_session, monkeypatch
+):
+    credentials = AccountRequestDto(
+        username="consume-endpoint-user", password="test-password"
+    )
+    signup = await auth_module.signUp(credentials, db=auth_db_session())
+    signin = await auth_module.signIn(credentials, db=auth_db_session())
+    monkeypatch.setenv("ACCESS_TOKEN", "test-access-secret-that-is-at-least-32-bytes")
+
+    with auth_db_session() as session:
+        session.add(
+            UserProfileEntity(
+                birth=datetime(1996, 1, 1),
+                gender="male",
+                weight=70,
+                height=175,
+                account_id=signup.data.user.id,
+            )
+        )
+        food = FoodEntity(
+            name="Test food",
+            carbs=1,
+            protein=2,
+            fat=3,
+            total_calories=4,
+            water=5,
+            group_id=1,
+            type_id=1,
+        )
+        session.add(food)
+        session.commit()
+        food_id = food.id
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/consume/",
+            headers={"Authorization": f"Bearer {signin.data.access_token}"},
+            json={
+                "meals": [{"meal_type": 1, "food_ids": [food_id]}],
+                "portion_g": 150,
+                "consumed_at": "2026-01-15",
+            },
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["message"] == "Consumption logs updated successfully."
+    assert len(body["data"]["items"]) == 1
+    assert body["data"]["items"][0]["meal_type"] == 1
+    assert body["data"]["items"][0]["consumes"][0]["food"]["id"] == food_id
+    assert body["data"]["items"][0]["consumes"][0]["portion_g"] == 150
