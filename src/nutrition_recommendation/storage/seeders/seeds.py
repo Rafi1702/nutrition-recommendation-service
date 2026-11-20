@@ -1,16 +1,22 @@
-from datetime import datetime
+from datetime import UTC, date, datetime, time, timedelta
 
-from nutrition_recommendation.storage.db import SessionLocal, engine, Base
-from nutrition_recommendation.storage.models.food import FoodGroupEntity, FoodTypeEntity  # Sesuaikan nama model FoodType Anda
-from nutrition_recommendation.storage.models.account import AccountEntity
+from nutrition_recommendation.storage.db import Base, SessionLocal, engine
 from nutrition_recommendation.storage.models.consume import ConsumeEntity, MealType
-from nutrition_recommendation.storage.models.food import FoodEntity
+from nutrition_recommendation.storage.models.food import (
+    FoodEntity,
+    FoodGroupEntity,
+    FoodTypeEntity,
+)
 from nutrition_recommendation.storage.models.user import UserProfileEntity
 from nutrition_recommendation.storage.models.allergens import AllergensEntity
 
 CONSUME_MEAL_TYPES = (MealType.BREAKFAST, MealType.LUNCH, MealType.DINNER)
-CONSUMES_PER_MEAL = 10
-TEST_CONSUME_COUNT = len(CONSUME_MEAL_TYPES) * CONSUMES_PER_MEAL
+CONSUMES_PER_DATE = 10
+SEED_CONSUME_USER_ID = 1
+SEED_CONSUME_DATES = (date(2026, 11, 19), date(2026, 11, 20))
+SEED_CONSUME_CURRENT_TIMESTAMP = datetime(
+    2026, 11, 20, 16, 54, 2, 218000, tzinfo=UTC
+)
 ALLERGEN_NAMES = (
     "susu",
     "telur",
@@ -101,64 +107,81 @@ def run_seeding_allergens() -> int:
       db.close()
 
 
-def run_seeding_test_consumes():
+def run_seeding_test_consumes() -> int:
   db = SessionLocal()
   try:
-    account = db.query(AccountEntity).filter_by(username="tes1").one_or_none()
-    if account is None:
-      raise ValueError("Account 'tes1' was not found")
-
-    profile = (
-        db.query(UserProfileEntity)
-        .filter_by(account_id=account.id)
-        .one_or_none()
-    )
+    profile = db.get(UserProfileEntity, SEED_CONSUME_USER_ID)
     if profile is None:
-      today = datetime.today()
-      profile = UserProfileEntity(
-          birth=today.replace(year=today.year - 30),
-          gender="male",
-          weight=70,
-          account_id=account.id,
+      raise ValueError(
+          f"User profile {SEED_CONSUME_USER_ID} was not found"
       )
-      db.add(profile)
-      db.flush()
 
     foods = (
         db.query(FoodEntity)
         .order_by(FoodEntity.id)
-        .limit(TEST_CONSUME_COUNT)
+        .limit(CONSUMES_PER_DATE)
         .all()
     )
-    if len(foods) < TEST_CONSUME_COUNT:
+    if len(foods) < CONSUMES_PER_DATE:
       raise ValueError(
-          f"At least {TEST_CONSUME_COUNT} foods are required to seed tes1 consumes"
+          f"At least {CONSUMES_PER_DATE} foods are required to seed consumes"
       )
 
-    existing_count = (
-        db.query(ConsumeEntity)
-        .filter_by(user_id=profile.id)
-        .count()
-    )
-    if existing_count == TEST_CONSUME_COUNT:
-      print(f"Consume data already has {TEST_CONSUME_COUNT} rows for tes1, skipped.")
-      return 0
-
-    db.query(ConsumeEntity).filter_by(user_id=profile.id).delete(
-        synchronize_session=False
-    )
-    consumes = [
-        ConsumeEntity(
-            user_id=profile.id,
-            food_id=food.id,
-        meal_type=CONSUME_MEAL_TYPES[index % len(CONSUME_MEAL_TYPES)],
+    food_indexes = {food.id: index for index, food in enumerate(foods)}
+    seeded_count = 0
+    for seed_date in SEED_CONSUME_DATES:
+      start_of_day = datetime.combine(seed_date, time.min, tzinfo=UTC)
+      end_of_day = start_of_day + timedelta(days=1)
+      existing_consumes = (
+          db.query(ConsumeEntity)
+          .filter(
+              ConsumeEntity.user_id == profile.id,
+              ConsumeEntity.consumed_at >= start_of_day,
+              ConsumeEntity.consumed_at < end_of_day,
+          )
+          .all()
+      )
+      if len(existing_consumes) > CONSUMES_PER_DATE:
+        raise ValueError(
+            f"User profile {profile.id} already has more than "
+            f"{CONSUMES_PER_DATE} consumes on {seed_date}"
         )
-        for index, food in enumerate(foods)
-    ]
-    db.add_all(consumes)
+
+      existing_food_ids = {consume.food_id for consume in existing_consumes}
+      missing_count = CONSUMES_PER_DATE - len(existing_consumes)
+      missing_foods = [
+          food for food in foods if food.id not in existing_food_ids
+      ][:missing_count]
+      if len(missing_foods) < missing_count:
+        raise ValueError(
+            f"Not enough unused foods to seed {seed_date} consumes"
+        )
+
+      for food in missing_foods:
+        index = food_indexes[food.id]
+        consumed_at = start_of_day + timedelta(hours=8 + index)
+        if (
+            seed_date == date(2026, 11, 20)
+            and index == CONSUMES_PER_DATE - 1
+        ):
+          consumed_at = SEED_CONSUME_CURRENT_TIMESTAMP
+        db.add(
+            ConsumeEntity(
+                user_id=profile.id,
+                food_id=food.id,
+                meal_type=CONSUME_MEAL_TYPES[index % len(CONSUME_MEAL_TYPES)],
+                portion_g=100,
+                consumed_at=consumed_at,
+            )
+        )
+        seeded_count += 1
+
     db.commit()
-    print(f"Set {len(consumes)} consume rows for tes1 (10 per meal time).")
-    return len(consumes)
+    print(
+        f"Added {seeded_count} consume rows for user profile "
+        f"{profile.id} (10 per date)."
+    )
+    return seeded_count
   except Exception:
     db.rollback()
     raise

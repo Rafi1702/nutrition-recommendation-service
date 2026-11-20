@@ -662,7 +662,7 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
     assert [
         (group.meal_type, [log.food.id for log in group.consumes])
         for group in result.data.items
-    ] == [(MealType.BREAKFAST, [1, 4, 5, 3, 2])]
+    ] == [("breakfast", [1, 4, 5, 3, 2])]
     result_logs = result.data.items[0].consumes
     assert [log.portion_g for log in result_logs] == [100, 100, 100, 250, 250]
     assert all(log.consumed_at is not None for log in result_logs)
@@ -670,8 +670,8 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
         (group.meal_type, [log.food.id for log in group.consumes])
         for group in logs.data.items
     ] == [
-        (MealType.BREAKFAST, [1, 4, 5, 3, 2]),
-        (MealType.LUNCH, [2]),
+        ("breakfast", [1, 4, 5, 3, 2]),
+        ("lunch", [2]),
     ]
     assert [
         log.food.id for log in breakfast_logs.data.items[0].consumes
@@ -690,7 +690,7 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
     assert filtered_second_page.data.has_more is False
     assert filtered_second_page.data.next_cursor is None
     assert all(
-        group.meal_type == MealType.BREAKFAST
+        group.meal_type == "breakfast"
         for group in (
             filtered_first_page.data.items + filtered_second_page.data.items
         )
@@ -768,8 +768,8 @@ async def test_consume_post_batches_meals_and_food_ids(api_db_session):
         (group.meal_type, [log.food.id for log in group.consumes])
         for group in result.data.items
     ] == [
-        (MealType.BREAKFAST, [2]),
-        (MealType.LUNCH, [2]),
+        ("breakfast", [2]),
+        ("lunch", [2]),
     ]
     assert all(
         log.portion_g == 250
@@ -871,7 +871,7 @@ async def test_consume_post_appends_and_empty_meals_do_not_clear_existing_logs(
         )
 
     assert len(result.data.items) == 1
-    assert result.data.items[0].meal_type == MealType.BREAKFAST
+    assert result.data.items[0].meal_type == "breakfast"
     assert [log.food.id for log in result.data.items[0].consumes] == [1]
     assert len(lunch_logs) == 1
     assert lunch_logs[0].food_id == 2
@@ -972,7 +972,7 @@ async def test_consume_post_appends_only_to_requested_meal_and_consumption_date(
 
     assert len(result.data.items) == 1
     breakfast_logs = result.data.items[0].consumes
-    assert result.data.items[0].meal_type == MealType.BREAKFAST
+    assert result.data.items[0].meal_type == "breakfast"
     assert [log.food.id for log in breakfast_logs] == [1, 2, 3]
     assert [log.id for log in breakfast_logs[:2]] == existing_ids
     assert breakfast_logs[2].id not in existing_ids
@@ -1064,7 +1064,7 @@ async def test_consume_logs_only_return_authenticated_users_records(api_db_sessi
         )
         first_page = await consume.get_user_consume_logs(
             request,
-            mealtype="BREAKFAST",
+            meal_type="BREAKFAST",
             consumed_at=None,
             cursor=None,
             limit=1,
@@ -1072,7 +1072,7 @@ async def test_consume_logs_only_return_authenticated_users_records(api_db_sessi
         )
         second_page = await consume.get_user_consume_logs(
             request,
-            mealtype="1",
+            meal_type="1",
             consumed_at=None,
             cursor=first_page.data.next_cursor,
             limit=1,
@@ -1080,7 +1080,7 @@ async def test_consume_logs_only_return_authenticated_users_records(api_db_sessi
         )
         date_filtered = await consume.get_user_consume_logs(
             request,
-            mealtype="BREAKFAST",
+            meal_type="BREAKFAST",
             consumed_at=date(2026, 1, 15),
             cursor=None,
             limit=20,
@@ -1443,14 +1443,25 @@ def test_meal_type_enum_values():
     assert [meal_type.value for meal_type in MealType] == [1, 2, 3]
 
 
-def test_consume_seeder_keeps_ten_foods_per_meal_time(monkeypatch):
+def test_consume_seeder_adds_ten_foods_per_date_idempotently(monkeypatch):
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
     session_local = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr(seeds, "SessionLocal", session_local)
 
     with session_local() as session:
-        session.add(AccountEntity(username="tes1", password="test"))
+        account = AccountEntity(username="consume-seeder-user", password="test")
+        session.add(account)
+        session.flush()
+        session.add(
+            UserProfileEntity(
+                birth=datetime(1996, 1, 1),
+                gender="male",
+                weight=70,
+                height=175,
+                account_id=account.id,
+            )
+        )
         session.add_all(
             FoodEntity(
                 name=f"Food {food_id}",
@@ -1462,40 +1473,40 @@ def test_consume_seeder_keeps_ten_foods_per_meal_time(monkeypatch):
                 group_id=1,
                 type_id=1,
             )
-            for food_id in range(1, 31)
+            for food_id in range(1, seeds.CONSUMES_PER_DATE + 1)
         )
         session.commit()
 
-    assert seeds.run_seeding_test_consumes() == 30
-
-    with session_local() as session:
-        profile = session.query(UserProfileEntity).one()
-        session.add(
-            ConsumeEntity(
-                user_id=profile.id,
-                food_id=1,
-                meal_type=MealType.BREAKFAST,
-            )
-        )
-        session.commit()
-
-    assert seeds.run_seeding_test_consumes() == 30
+    assert seeds.run_seeding_test_consumes() == 20
     assert seeds.run_seeding_test_consumes() == 0
 
     with session_local() as session:
         profile = session.query(UserProfileEntity).one()
-        consumes = session.query(ConsumeEntity).order_by(ConsumeEntity.food_id).all()
+        consumes = (
+            session.query(ConsumeEntity)
+            .filter_by(user_id=profile.id)
+            .order_by(ConsumeEntity.consumed_at, ConsumeEntity.id)
+            .all()
+        )
         assert (profile.get_age(), profile.gender, profile.weight) == (30, "male", 70)
-        assert len(consumes) == 30
-        assert [consume.food_id for consume in consumes] == list(range(1, 31))
-        assert {
-            meal_type: sum(consume.meal_type == meal_type for consume in consumes)
-            for meal_type in seeds.CONSUME_MEAL_TYPES
-        } == {
-            MealType.BREAKFAST: 10,
-            MealType.LUNCH: 10,
-            MealType.DINNER: 10,
-        }
+        assert len(consumes) == 20
+        for seed_date in seeds.SEED_CONSUME_DATES:
+            daily_consumes = [
+                consume
+                for consume in consumes
+                if consume.consumed_at.date() == seed_date
+            ]
+            assert len(daily_consumes) == seeds.CONSUMES_PER_DATE
+            assert {
+                meal_type: sum(
+                    consume.meal_type == meal_type for consume in daily_consumes
+                )
+                for meal_type in seeds.CONSUME_MEAL_TYPES
+            } == {
+                MealType.BREAKFAST: 4,
+                MealType.LUNCH: 3,
+                MealType.DINNER: 3,
+            }
 
 
 @pytest.mark.asyncio

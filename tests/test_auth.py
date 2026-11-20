@@ -15,7 +15,12 @@ from nutrition_recommendation.service.middleware import jwt_auth
 from nutrition_recommendation.storage.db import Base, get_db
 from nutrition_recommendation.storage.models.account import AccountEntity
 from nutrition_recommendation.storage.models.account_session import AccountSessionEntity
-from nutrition_recommendation.storage.models import FoodEntity, UserProfileEntity
+from nutrition_recommendation.storage.models import (
+    ConsumeEntity,
+    FoodEntity,
+    MealType,
+    UserProfileEntity,
+)
 
 
 @pytest.fixture
@@ -351,6 +356,89 @@ async def test_consume_endpoint_accepts_meals_and_returns_grouped_logs(
     body = response.json()
     assert body["message"] == "Consumption logs updated successfully."
     assert len(body["data"]["items"]) == 1
-    assert body["data"]["items"][0]["meal_type"] == 1
+    assert body["data"]["items"][0]["meal_type"] == "breakfast"
     assert body["data"]["items"][0]["consumes"][0]["food"]["id"] == food_id
     assert body["data"]["items"][0]["consumes"][0]["portion_g"] == 150
+
+
+@pytest.mark.asyncio
+async def test_consume_logs_filter_by_consumed_at_query_date(
+    auth_db_session, monkeypatch
+):
+    credentials = AccountRequestDto(
+        username="consume-logs-date-user", password="test-password"
+    )
+    signup = await auth_module.signUp(credentials, db=auth_db_session())
+    signin = await auth_module.signIn(credentials, db=auth_db_session())
+    monkeypatch.setenv("ACCESS_TOKEN", "test-access-secret-that-is-at-least-32-bytes")
+
+    with auth_db_session() as session:
+        profile = UserProfileEntity(
+            birth=datetime(1996, 1, 1),
+            gender="male",
+            weight=70,
+            height=175,
+            account_id=signup.data.user.id,
+        )
+        session.add(profile)
+        foods = [
+            FoodEntity(
+                name=f"Date-filtered food {food_id}",
+                carbs=1,
+                protein=2,
+                fat=3,
+                total_calories=4,
+                water=5,
+                group_id=1,
+                type_id=1,
+            )
+            for food_id in range(1, 5)
+        ]
+        session.add_all(foods)
+        session.flush()
+        expected_food_ids = [foods[0].id, foods[1].id]
+        session.add_all(
+            [
+                ConsumeEntity(
+                    user_id=profile.id,
+                    food_id=foods[0].id,
+                    meal_type=MealType.BREAKFAST,
+                    consumed_at=datetime(2026, 11, 20, 0, 1, tzinfo=UTC),
+                ),
+                ConsumeEntity(
+                    user_id=profile.id,
+                    food_id=foods[1].id,
+                    meal_type=MealType.BREAKFAST,
+                    consumed_at=datetime(2026, 11, 20, 23, 59, tzinfo=UTC),
+                ),
+                ConsumeEntity(
+                    user_id=profile.id,
+                    food_id=foods[2].id,
+                    meal_type=MealType.BREAKFAST,
+                    consumed_at=datetime(2026, 11, 19, 23, 59, tzinfo=UTC),
+                ),
+                ConsumeEntity(
+                    user_id=profile.id,
+                    food_id=foods[3].id,
+                    meal_type=MealType.BREAKFAST,
+                    consumed_at=datetime(2026, 11, 21, 0, 0, tzinfo=UTC),
+                ),
+            ]
+        )
+        session.commit()
+
+    with TestClient(app) as client:
+        response = client.get(
+            "/consume/me?limit=3&meal_type=1&consumed_at=2026-11-20",
+            headers={"Authorization": f"Bearer {signin.data.access_token}"},
+        )
+        empty_response = client.get(
+            "/consume/me?limit=3&meal_type=1&consumed_at=2026-11-22",
+            headers={"Authorization": f"Bearer {signin.data.access_token}"},
+        )
+
+    assert response.status_code == 200, response.text
+    consumes = response.json()["data"]["items"][0]["consumes"]
+    assert [consume["food"]["id"] for consume in consumes] == expected_food_ids
+    assert empty_response.status_code == 200, empty_response.text
+    assert empty_response.json()["data"]["items"] == []
