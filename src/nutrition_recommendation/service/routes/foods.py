@@ -13,11 +13,12 @@ from nutrition_recommendation.storage.models import FoodEntity
 router = APIRouter()
 
 
-@router.get("/", response_model=FoodListResponseDto)
+@router.get("", response_model=FoodListResponseDto)
+@router.get("/", response_model=FoodListResponseDto, include_in_schema=False)
 @async_error_handler
 async def get_foods(
     db: Session = Depends(get_db),
-    cursor: int | None = Query(default=None, gt=0),
+    cursor: int | None = Query(default=None, ge=0),
     limit: int = Query(default=20, gt=0, le=100),
 ) -> FoodListResponseDto:
     query = db.query(FoodEntity).order_by(FoodEntity.id)

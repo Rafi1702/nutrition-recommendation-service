@@ -1,7 +1,11 @@
-from datetime import UTC, date, datetime, time
+import base64
+import binascii
+import json
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from nutrition_recommendation.service.dto import (
@@ -10,9 +14,13 @@ from nutrition_recommendation.service.dto import (
     ConsumeRequestDto,
 )
 from nutrition_recommendation.service.dto.consume import (
+    ConsumeDateLogDto,
+    ConsumeDateLogsDto,
     ConsumeLogDto,
     ConsumeLogsDataDto,
     ConsumeLogsPageDataDto,
+    ConsumeLogsPersonalPageDataDto,
+    ConsumeLogsPersonalPageResponseDto,
     ConsumeMealLogsDto,
 )
 from nutrition_recommendation.service.utils import async_error_handler
@@ -40,7 +48,10 @@ def _group_consume_logs(
         )
 
     return [
-        ConsumeMealLogsDto(meal_type=meal_type, consumes=meal_consumes)
+        ConsumeMealLogsDto(
+            meal_type=meal_type.name.lower(),
+            consumes=meal_consumes,
+        )
         for meal_type, meal_consumes in grouped.items()
     ]
 
@@ -65,6 +76,117 @@ def _parse_meal_type(value: str | MealType) -> MealType:
         ) from error
 
 
+def _encode_consume_cursor(consumed_at: datetime | None, consume_id: int) -> str:
+    if consumed_at is not None:
+        consumed_at = (
+            consumed_at.replace(tzinfo=UTC)
+            if consumed_at.tzinfo is None
+            else consumed_at.astimezone(UTC)
+        )
+    payload = json.dumps(
+        {
+            "consumed_at": (
+                consumed_at.isoformat() if consumed_at is not None else None
+            ),
+            "id": consume_id,
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+
+
+def _decode_consume_cursor(cursor: str) -> tuple[datetime | None, int]:
+    try:
+        padded_cursor = cursor + "=" * (-len(cursor) % 4)
+        payload = json.loads(
+            base64.b64decode(padded_cursor, altchars=b"-_", validate=True)
+        )
+    except (binascii.Error, UnicodeDecodeError, ValueError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid consume cursor",
+        ) from error
+
+    if (
+        not isinstance(payload, dict)
+        or "consumed_at" not in payload
+        or type(payload.get("id")) is not int
+        or payload["id"] <= 0
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid consume cursor",
+        )
+
+    consumed_at_value = payload.get("consumed_at")
+    if consumed_at_value is None:
+        return None, payload["id"]
+    if not isinstance(consumed_at_value, str):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid consume cursor",
+        )
+
+    try:
+        consumed_at = datetime.fromisoformat(consumed_at_value)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid consume cursor",
+        ) from error
+    if consumed_at.tzinfo is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid consume cursor",
+        )
+    return consumed_at.astimezone(UTC), payload["id"]
+
+
+def _decode_grouped_consume_cursor(cursor: str) -> date:
+    try:
+        parsed_date = datetime.strptime(cursor, "%y%m%d").date()
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid grouped consume cursor",
+        ) from error
+    if parsed_date.strftime("%y%m%d") != cursor:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid grouped consume cursor",
+        )
+    return parsed_date
+
+
+def _group_consume_logs_by_date(
+    consumes: list[ConsumeEntity],
+) -> list[ConsumeDateLogsDto]:
+    grouped: dict[str | None, list[ConsumeDateLogDto]] = {}
+    for consume in consumes:
+        consumed_at = consume.consumed_at
+        if consumed_at is not None:
+            consumed_at = (
+                consumed_at.replace(tzinfo=UTC)
+                if consumed_at.tzinfo is None
+                else consumed_at.astimezone(UTC)
+            )
+        date_key = consumed_at.strftime("%y%m%d") if consumed_at is not None else None
+        grouped.setdefault(date_key, []).append(
+            ConsumeDateLogDto(
+                id=consume.id,
+                meal_type=consume.meal_type.name.lower(),
+                food=consume.food,
+                portion_g=consume.portion_g,
+                consumed_at=consume.consumed_at,
+            )
+        )
+
+    return [
+        ConsumeDateLogsDto(consumed_at=date_key, consumes=date_consumes)
+        for date_key, date_consumes in grouped.items()
+    ]
+
+
 @router.get("/", response_model=ConsumeLogsResponseDto)
 @async_error_handler
 async def get_consume_logs(
@@ -84,21 +206,51 @@ async def get_consume_logs(
     )
 
 
-@router.get("/me", response_model=ConsumeLogsPageResponseDto)
+@router.get("/me", response_model=ConsumeLogsPersonalPageResponseDto)
 @async_error_handler
 async def get_user_consume_logs(
     request: Request,
-    meal_type: str = Query(
-        ...,
-        description="Meal type name (BREAKFAST, LUNCH, DINNER) or value (1, 2, 3)",
+    meal_type: str | None = Query(
+        default=None,
+        description="Meal type name or value. Optional when group_by=consumed_at.",
     ),
-    consumed_at: date | None = Query(default=None, alias="consumedAt"),
-    cursor: int | None = Query(default=None, gt=0),
+    group_by: Literal["consumed_at"] | None = Query(
+        default=None,
+        description="Group results by UTC consumed date.",
+    ),
+    consumed_at: date | None = Query(default=None),
+    start_date: date | None = Query(
+        default=None,
+        description="Inclusive start date for filtering (YYYY-MM-DD, UTC)",
+    ),
+    end_date: date | None = Query(
+        default=None,
+        description="Inclusive end date for filtering (YYYY-MM-DD, UTC)",
+    ),
+    cursor: str | None = Query(default=None),
     limit: int = Query(default=20, gt=0, le=100),
     db: Session = Depends(get_db),
-) -> ConsumeLogsPageResponseDto:
+) -> ConsumeLogsPersonalPageResponseDto:
+    if consumed_at is not None and (start_date is not None or end_date is not None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="consumed_at cannot be combined with start_date or end_date",
+        )
+    if start_date is not None and end_date is not None and start_date > end_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="start_date must be on or before end_date",
+        )
+    if group_by is None and meal_type is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="meal_type is required unless group_by=consumed_at",
+        )
+
     account_id = int(request.state.user_id)
-    requested_meal_type = _parse_meal_type(meal_type)
+    requested_meal_type = (
+        _parse_meal_type(meal_type) if meal_type is not None else None
+    )
     user_profile = (
         db.query(UserProfileEntity)
         .filter(UserProfileEntity.account_id == account_id)
@@ -110,25 +262,117 @@ async def get_user_consume_logs(
             detail="User profile not found",
         )
 
-    query = db.query(ConsumeEntity).filter(
-        ConsumeEntity.user_id == user_profile.id,
-        ConsumeEntity.meal_type == requested_meal_type,
-    )
+    query = db.query(ConsumeEntity).filter(ConsumeEntity.user_id == user_profile.id)
+    if requested_meal_type is not None:
+        query = query.filter(ConsumeEntity.meal_type == requested_meal_type)
     if consumed_at is not None:
-        query = query.filter(
-            func.date(ConsumeEntity.consumed_at) == consumed_at.isoformat()
+        start_date = end_date = consumed_at
+    if start_date is not None:
+        start_of_day = datetime.combine(start_date, time.min, tzinfo=UTC)
+        query = query.filter(ConsumeEntity.consumed_at >= start_of_day)
+    if end_date is not None:
+        end_of_day = datetime.combine(
+            end_date + timedelta(days=1),
+            time.min,
+            tzinfo=UTC,
         )
+        query = query.filter(ConsumeEntity.consumed_at < end_of_day)
     if cursor is not None:
-        query = query.filter(ConsumeEntity.id > cursor)
+        if group_by == "consumed_at":
+            cursor_date = _decode_grouped_consume_cursor(cursor)
+            query = query.filter(
+                or_(
+                    func.date(ConsumeEntity.consumed_at) <= cursor_date,
+                    ConsumeEntity.consumed_at.is_(None),
+                )
+            )
+        else:
+            cursor_consumed_at, cursor_id = _decode_consume_cursor(cursor)
+            if cursor_consumed_at is None:
+                query = query.filter(
+                    ConsumeEntity.consumed_at.is_(None),
+                    ConsumeEntity.id < cursor_id,
+                )
+            else:
+                query = query.filter(
+                    or_(
+                        ConsumeEntity.consumed_at < cursor_consumed_at,
+                        and_(
+                            ConsumeEntity.consumed_at == cursor_consumed_at,
+                            ConsumeEntity.id < cursor_id,
+                        ),
+                        ConsumeEntity.consumed_at.is_(None),
+                    )
+                )
 
-    consumes = query.order_by(ConsumeEntity.id).limit(limit + 1).all()
-    has_more = len(consumes) > limit
-    page = consumes[:limit]
-    return ConsumeLogsPageResponseDto(
+    if group_by == "consumed_at":
+        consume_dates = (
+            query.with_entities(
+                func.date(ConsumeEntity.consumed_at).label("consumed_date")
+            )
+            .distinct()
+            .order_by(func.date(ConsumeEntity.consumed_at).desc().nullslast())
+            .limit(limit + 1)
+            .all()
+        )
+        has_more = len(consume_dates) > limit
+        page_dates = [row.consumed_date for row in consume_dates[:limit]]
+        date_values = [
+            consumed_date for consumed_date in page_dates if consumed_date is not None
+        ]
+        date_conditions = []
+        if date_values:
+            date_conditions.append(
+                func.date(ConsumeEntity.consumed_at).in_(date_values)
+            )
+        if None in page_dates:
+            date_conditions.append(ConsumeEntity.consumed_at.is_(None))
+
+        page_consumes = (
+            query.filter(or_(*date_conditions))
+            .order_by(
+                ConsumeEntity.consumed_at.desc().nullslast(),
+                ConsumeEntity.id.desc(),
+            )
+            .all()
+            if date_conditions
+            else []
+        )
+        items = _group_consume_logs_by_date(page_consumes)
+        last_page_date = page_dates[-1] if page_dates else None
+        next_cursor = (
+            (
+                date.fromisoformat(str(last_page_date)) - timedelta(days=1)
+            ).strftime("%y%m%d")
+            if has_more and page_consumes and last_page_date is not None
+            else None
+        )
+    else:
+        consumes = (
+            query.order_by(
+                ConsumeEntity.consumed_at.desc().nullslast(),
+                ConsumeEntity.id.desc(),
+            )
+            .limit(limit + 1)
+            .all()
+        )
+        has_more = len(consumes) > limit
+        page = consumes[:limit]
+        items = _group_consume_logs(
+            page,
+            [requested_meal_type] if page and requested_meal_type is not None else None,
+        )
+        next_cursor = (
+            _encode_consume_cursor(page[-1].consumed_at, page[-1].id)
+            if has_more and page
+            else None
+        )
+
+    return ConsumeLogsPersonalPageResponseDto(
         message="Consumption logs retrieved successfully",
-        data=ConsumeLogsPageDataDto(
-            items=_group_consume_logs(page, [requested_meal_type]),
-            next_cursor=page[-1].id if has_more and page else None,
+        data=ConsumeLogsPersonalPageDataDto(
+            items=items,
+            next_cursor=next_cursor,
             has_more=has_more,
         ),
     )
@@ -139,7 +383,7 @@ async def get_user_consume_logs(
 async def filter_consume_logs(
     db: Session = Depends(get_db),
     meal_type: MealType = Query(...),
-    cursor: int | None = Query(default=None, gt=0),
+    cursor: int | None = Query(default=None, ge=0),
     limit: int = Query(default=20, gt=0, le=100),
 ) -> ConsumeLogsPageResponseDto:
     query = (

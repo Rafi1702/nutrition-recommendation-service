@@ -13,9 +13,9 @@ from nutrition_recommendation.storage.models.allergens import AllergensEntity
 CONSUME_MEAL_TYPES = (MealType.BREAKFAST, MealType.LUNCH, MealType.DINNER)
 CONSUMES_PER_DATE = 10
 SEED_CONSUME_USER_ID = 1
-SEED_CONSUME_DATES = (date(2026, 11, 19), date(2026, 11, 20))
+SEED_CONSUME_DATES = (date(2026, 11, 24), date(2026, 11, 25))
 SEED_CONSUME_CURRENT_TIMESTAMP = datetime(
-    2026, 11, 20, 16, 54, 2, 218000, tzinfo=UTC
+    2026, 11, 25, 16, 54, 2, 218000, tzinfo=UTC
 )
 ALLERGEN_NAMES = (
     "susu",
@@ -161,7 +161,7 @@ def run_seeding_test_consumes() -> int:
         index = food_indexes[food.id]
         consumed_at = start_of_day + timedelta(hours=8 + index)
         if (
-            seed_date == date(2026, 11, 20)
+            seed_date == date(2026, 11, 25)
             and index == CONSUMES_PER_DATE - 1
         ):
           consumed_at = SEED_CONSUME_CURRENT_TIMESTAMP

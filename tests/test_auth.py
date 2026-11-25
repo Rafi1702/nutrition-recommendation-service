@@ -296,11 +296,12 @@ async def test_foods_endpoint_uses_standard_response_shape(auth_db_session, monk
 
     with TestClient(app) as client:
         response = client.get(
-            "/foods/",
+            "/foods?cursor=0&limit=10",
             headers={"Authorization": f"Bearer {signin.data.access_token}"},
         )
 
     assert response.status_code == 200
+    assert response.history == []
     assert response.json()["message"] == "Foods retrieved successfully"
     assert set(response.json()) == {"message", "data"}
     assert set(response.json()["data"]) == {"items", "next_cursor", "has_more"}
@@ -396,7 +397,7 @@ async def test_consume_logs_filter_by_consumed_at_query_date(
         ]
         session.add_all(foods)
         session.flush()
-        expected_food_ids = [foods[0].id, foods[1].id]
+        expected_food_ids = [foods[1].id, foods[0].id]
         session.add_all(
             [
                 ConsumeEntity(
@@ -436,9 +437,83 @@ async def test_consume_logs_filter_by_consumed_at_query_date(
             "/consume/me?limit=3&meal_type=1&consumed_at=2026-11-22",
             headers={"Authorization": f"Bearer {signin.data.access_token}"},
         )
+        range_response = client.get(
+            "/consume/me?limit=3&meal_type=1&start_date=2026-11-20&end_date=2026-11-21",
+            headers={"Authorization": f"Bearer {signin.data.access_token}"},
+        )
+        grouped_response = client.get(
+            "/consume/me?group_by=consumed_at&consumed_at=2026-11-20",
+            headers={"Authorization": f"Bearer {signin.data.access_token}"},
+        )
+        grouped_page_response = client.get(
+            "/consume/me?group_by=consumed_at&start_date=2026-11-20&end_date=2026-11-21&limit=1",
+            headers={"Authorization": f"Bearer {signin.data.access_token}"},
+        )
+        grouped_next_page_response = client.get(
+            "/consume/me",
+            params={
+                "group_by": "consumed_at",
+                "start_date": "2026-11-20",
+                "end_date": "2026-11-21",
+                "limit": 1,
+                "cursor": "261120",
+            },
+            headers={"Authorization": f"Bearer {signin.data.access_token}"},
+        )
+        first_page_response = client.get(
+            "/consume/me?limit=1&meal_type=1&consumed_at=2026-11-20",
+            headers={"Authorization": f"Bearer {signin.data.access_token}"},
+        )
+        next_cursor = first_page_response.json()["data"]["next_cursor"]
+        second_page_response = client.get(
+            "/consume/me",
+            params={
+                "limit": 1,
+                "meal_type": 1,
+                "consumed_at": "2026-11-20",
+                "cursor": next_cursor,
+            },
+            headers={"Authorization": f"Bearer {signin.data.access_token}"},
+        )
 
     assert response.status_code == 200, response.text
     consumes = response.json()["data"]["items"][0]["consumes"]
     assert [consume["food"]["id"] for consume in consumes] == expected_food_ids
     assert empty_response.status_code == 200, empty_response.text
     assert empty_response.json()["data"]["items"] == []
+    assert range_response.status_code == 200, range_response.text
+    range_consumes = range_response.json()["data"]["items"][0]["consumes"]
+    assert [consume["food"]["id"] for consume in range_consumes] == [
+        4,
+        *expected_food_ids,
+    ]
+    assert grouped_response.status_code == 200, grouped_response.text
+    grouped_item = grouped_response.json()["data"]["items"][0]
+    assert grouped_item["consumed_at"] == "261120"
+    assert [
+        consume["meal_type"] for consume in grouped_item["consumes"]
+    ] == ["breakfast", "breakfast"]
+    assert [
+        consume["food"]["id"] for consume in grouped_item["consumes"]
+    ] == expected_food_ids
+    assert grouped_page_response.status_code == 200, grouped_page_response.text
+    grouped_page = grouped_page_response.json()["data"]
+    assert grouped_page["items"][0]["consumed_at"] == "261121"
+    assert grouped_page["next_cursor"] == "261120"
+    assert grouped_page["has_more"] is True
+    assert grouped_next_page_response.status_code == 200, grouped_next_page_response.text
+    grouped_next_page = grouped_next_page_response.json()["data"]
+    assert grouped_next_page["items"][0]["consumed_at"] == "261120"
+    assert [
+        consume["food"]["id"]
+        for consume in grouped_next_page["items"][0]["consumes"]
+    ] == expected_food_ids
+    assert grouped_next_page["next_cursor"] is None
+    assert first_page_response.status_code == 200, first_page_response.text
+    assert isinstance(next_cursor, str)
+    assert second_page_response.status_code == 200, second_page_response.text
+    assert [
+        consume["food"]["id"]
+        for group in second_page_response.json()["data"]["items"]
+        for consume in group["consumes"]
+    ] == [expected_food_ids[1]]

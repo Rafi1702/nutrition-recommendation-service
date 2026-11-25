@@ -1027,7 +1027,7 @@ async def test_consume_logs_only_return_authenticated_users_records(api_db_sessi
                 group_id=1,
                 type_id=1,
             )
-            for food_id in range(1, 4)
+            for food_id in range(1, 5)
         )
         session.flush()
         session.add_all(
@@ -1050,6 +1050,18 @@ async def test_consume_logs_only_return_authenticated_users_records(api_db_sessi
                     meal_type=MealType.BREAKFAST,
                     consumed_at=datetime(2026, 1, 16, tzinfo=UTC),
                 ),
+                ConsumeEntity(
+                    user_id=current_profile_id,
+                    food_id=4,
+                    meal_type=MealType.BREAKFAST,
+                    consumed_at=datetime(2026, 1, 15, tzinfo=UTC),
+                ),
+                ConsumeEntity(
+                    user_id=current_profile_id,
+                    food_id=2,
+                    meal_type=MealType.LUNCH,
+                    consumed_at=datetime(2026, 1, 15, tzinfo=UTC),
+                ),
             ]
         )
         session.commit()
@@ -1066,6 +1078,8 @@ async def test_consume_logs_only_return_authenticated_users_records(api_db_sessi
             request,
             meal_type="BREAKFAST",
             consumed_at=None,
+            start_date=None,
+            end_date=None,
             cursor=None,
             limit=1,
             db=db,
@@ -1074,7 +1088,19 @@ async def test_consume_logs_only_return_authenticated_users_records(api_db_sessi
             request,
             meal_type="1",
             consumed_at=None,
+            start_date=None,
+            end_date=None,
             cursor=first_page.data.next_cursor,
+            limit=1,
+            db=db,
+        )
+        third_page = await consume.get_user_consume_logs(
+            request,
+            meal_type="1",
+            consumed_at=None,
+            start_date=None,
+            end_date=None,
+            cursor=second_page.data.next_cursor,
             limit=1,
             db=db,
         )
@@ -1082,8 +1108,32 @@ async def test_consume_logs_only_return_authenticated_users_records(api_db_sessi
             request,
             meal_type="BREAKFAST",
             consumed_at=date(2026, 1, 15),
+            start_date=None,
+            end_date=None,
             cursor=None,
             limit=20,
+            db=db,
+        )
+        grouped_page = await consume.get_user_consume_logs(
+            request,
+            meal_type=None,
+            group_by="consumed_at",
+            consumed_at=None,
+            start_date=None,
+            end_date=None,
+            cursor=None,
+            limit=1,
+            db=db,
+        )
+        grouped_second_page = await consume.get_user_consume_logs(
+            request,
+            meal_type=None,
+            group_by="consumed_at",
+            consumed_at=None,
+            start_date=None,
+            end_date=None,
+            cursor=grouped_page.data.next_cursor,
+            limit=1,
             db=db,
         )
 
@@ -1091,33 +1141,80 @@ async def test_consume_logs_only_return_authenticated_users_records(api_db_sessi
         log.food.id
         for group in all_logs.data.items
         for log in group.consumes
-    ] == [1, 2, 3]
+    ] == [1, 2, 3, 4, 2]
     assert [
         log.food.id
         for group in filtered_logs.data.items
         for log in group.consumes
-    ] == [1, 2, 3]
+    ] == [1, 2, 3, 4]
     assert [
         log.food.id
         for group in first_page.data.items
         for log in group.consumes
-    ] == [1]
+    ] == [3]
     assert first_page.data.has_more is True
     assert first_page.data.next_cursor is not None
+    assert isinstance(first_page.data.next_cursor, str)
     assert [
         log.food.id
         for group in second_page.data.items
         for log in group.consumes
-    ] == [3]
-    assert second_page.data.has_more is False
-    assert second_page.data.next_cursor is None
+    ] == [4]
+    assert second_page.data.has_more is True
+    assert second_page.data.next_cursor is not None
+    assert [
+        log.food.id
+        for group in third_page.data.items
+        for log in group.consumes
+    ] == [1]
+    assert third_page.data.has_more is False
+    assert third_page.data.next_cursor is None
     assert [
         log.food.id
         for group in date_filtered.data.items
         for log in group.consumes
-    ] == [1]
+    ] == [4, 1]
     assert date_filtered.data.has_more is False
     assert date_filtered.data.next_cursor is None
+    assert grouped_page.data.items[0].consumed_at == "260116"
+    assert [
+        log.food.id for log in grouped_page.data.items[0].consumes
+    ] == [3]
+    assert grouped_page.data.next_cursor == "260115"
+    assert grouped_page.data.has_more is True
+    assert grouped_second_page.data.items[0].consumed_at == "260115"
+    assert [
+        (log.meal_type, log.food.id)
+        for log in grouped_second_page.data.items[0].consumes
+    ] == [("lunch", 2), ("breakfast", 4), ("breakfast", 1)]
+    assert grouped_second_page.data.has_more is False
+
+
+@pytest.mark.parametrize(
+    ("consumed_at", "start_date", "end_date"),
+    [
+        (None, date(2026, 1, 16), date(2026, 1, 15)),
+        (date(2026, 1, 15), date(2026, 1, 15), None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_consume_logs_reject_invalid_date_filter_combinations(
+    consumed_at, start_date, end_date
+):
+    request = SimpleNamespace(state=SimpleNamespace(user_id="1"))
+    with pytest.raises(HTTPException) as error:
+        await consume.get_user_consume_logs(
+            request,
+            meal_type="1",
+            consumed_at=consumed_at,
+            start_date=start_date,
+            end_date=end_date,
+            cursor=None,
+            limit=20,
+            db=None,
+        )
+
+    assert error.value.status_code == 422
 
 
 @pytest.mark.asyncio

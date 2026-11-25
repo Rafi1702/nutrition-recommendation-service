@@ -1,6 +1,13 @@
 from datetime import UTC, date, datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from nutrition_recommendation.service.dto.food import FoodResponseDto
 from nutrition_recommendation.storage.models.consume import MealType
@@ -47,8 +54,21 @@ class ConsumeLogDto(BaseModel):
 
 
 class ConsumeMealLogsDto(BaseModel):
-    meal_type: MealType
+    meal_type: Literal["breakfast", "lunch", "dinner"]
     consumes: list[ConsumeLogDto]
+
+
+class ConsumeDateLogDto(BaseModel):
+    id: int
+    meal_type: Literal["breakfast", "lunch", "dinner"]
+    food: FoodResponseDto
+    portion_g: float
+    consumed_at: datetime | None
+
+
+class ConsumeDateLogsDto(BaseModel):
+    consumed_at: str | None
+    consumes: list[ConsumeDateLogDto]
 
 
 class ConsumeLogsDataDto(BaseModel):
@@ -59,12 +79,24 @@ class ConsumeLogsPageDataDto(CursorPageDataDto[ConsumeMealLogsDto]):
     pass
 
 
+class ConsumeLogsPersonalPageDataDto(BaseModel):
+    items: list[ConsumeMealLogsDto | ConsumeDateLogsDto]
+    next_cursor: str | None
+    has_more: bool
+
+
 class ConsumeLogsResponseDto(ResponseDto[ConsumeLogsDataDto]):
     data: ConsumeLogsDataDto
 
 
 class ConsumeLogsPageResponseDto(ResponseDto[ConsumeLogsPageDataDto]):
     data: ConsumeLogsPageDataDto
+
+
+class ConsumeLogsPersonalPageResponseDto(
+    ResponseDto[ConsumeLogsPersonalPageDataDto]
+):
+    data: ConsumeLogsPersonalPageDataDto
 
 
 class ConsumeCreatedResponseDto(ResponseDto[ConsumeLogDto]):

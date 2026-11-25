@@ -37,7 +37,7 @@ async def get_all_allergens(
 @async_error_handler
 async def get_allergens(
     db: Session = Depends(get_db),
-    cursor: int | None = Query(default=None, gt=0),
+    cursor: int | None = Query(default=None, ge=0),
     limit: int = Query(default=20, gt=0, le=100),
 ) -> AllergensPageResponseDto:
     query = db.query(AllergensEntity).order_by(AllergensEntity.id)

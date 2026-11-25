@@ -169,7 +169,7 @@ def _recommend_meal_foods(
 async def recommend_foods(
     request: Request,
     db: Session = Depends(get_db),
-    cursor: int | None = Query(default=None, gt=0),
+    cursor: int | None = Query(default=None, ge=0),
     limit: int = Query(default=20, gt=0, le=100),
 ) -> FoodRecommendationResponseDto:
     account_id = int(request.state.user_id)
