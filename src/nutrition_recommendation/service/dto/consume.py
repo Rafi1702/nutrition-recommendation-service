@@ -15,6 +15,17 @@ from nutrition_recommendation.storage.models.consume import MealType
 from .response import CursorPageDataDto, ResponseDto
 
 
+def _normalize_consumed_at_date(value: object) -> object:
+    if not isinstance(value, datetime):
+        return value
+    consumed_at = (
+        value.replace(tzinfo=UTC)
+        if value.tzinfo is None
+        else value.astimezone(UTC)
+    )
+    return consumed_at.date()
+
+
 class ConsumeMealRequestDto(BaseModel):
     food_ids: list[int]
     meal_type: MealType
@@ -50,7 +61,12 @@ class ConsumeLogDto(BaseModel):
     id: int
     food: FoodResponseDto
     portion_g: float
-    consumed_at: datetime | None
+    consumed_at: date | None
+
+    @field_validator("consumed_at", mode="before")
+    @classmethod
+    def normalize_consumed_at(cls, value: object) -> object:
+        return _normalize_consumed_at_date(value)
 
 
 class ConsumeMealLogsDto(BaseModel):
@@ -63,11 +79,16 @@ class ConsumeDateLogDto(BaseModel):
     meal_type: Literal["breakfast", "lunch", "dinner"]
     food: FoodResponseDto
     portion_g: float
-    consumed_at: datetime | None
+    consumed_at: date | None
+
+    @field_validator("consumed_at", mode="before")
+    @classmethod
+    def normalize_consumed_at(cls, value: object) -> object:
+        return _normalize_consumed_at_date(value)
 
 
 class ConsumeDateLogsDto(BaseModel):
-    consumed_at: str | None
+    consumed_at: date | None
     consumes: list[ConsumeDateLogDto]
 
 

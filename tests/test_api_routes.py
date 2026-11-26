@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +21,7 @@ from nutrition_recommendation.service.routes import (
     recommendations,
 )
 from nutrition_recommendation.service.routes.food_rules import (
+    AllergenRuleEngine,
     find_best_portions,
 )
 from nutrition_recommendation.service import utils
@@ -28,6 +29,7 @@ from nutrition_recommendation.storage.db import Base
 from nutrition_recommendation.storage.models import (
     AccountEntity,
     AllergensEntity,
+    AllergensKeywordsEntity,
     ConsumeEntity,
     FoodEntity,
     MealType,
@@ -133,6 +135,54 @@ def test_allergen_seeder_is_idempotent_and_fills_missing_names(
         "wijen",
         "custom allergen",
     }
+
+
+def test_allergen_keyword_seeder_is_idempotent(api_db_session, monkeypatch):
+    monkeypatch.setattr(seeds, "SessionLocal", api_db_session)
+
+    seeds.run_seeding_allergens()
+    assert seeds.run_seeding_allergens_keywords() == 12
+    assert seeds.run_seeding_allergens_keywords() == 0
+
+    with api_db_session() as session:
+        keywords = {
+            (keyword.allergen.name, keyword.keyword)
+            for keyword in session.query(AllergensKeywordsEntity).all()
+        }
+
+    assert len(keywords) == 12
+    assert all(keyword == keyword.lower() for _, keyword in keywords)
+    assert ("susu", "krim") in keywords
+    assert ("kacang pohon", "biji jambu monyet") in keywords
+    assert ("gandum", "roti") in keywords
+
+
+def test_allergen_rule_engine_uses_seeded_keywords(api_db_session):
+    with api_db_session() as session:
+        allergen = AllergensEntity(name="susu")
+        allergen.keywords.append(
+            AllergensKeywordsEntity(keyword="laktosa")
+        )
+        session.add(allergen)
+        session.commit()
+
+        rules = AllergenRuleEngine(session)
+
+        assert rules._expand_user_allergens(["susu"]) == {"susu", "laktosa"}
+
+
+def test_seed_consume_dates_include_30_days_before_through_today():
+    today = date(2026, 11, 26)
+
+    seed_dates = seeds._get_seed_consume_dates(today)
+
+    assert len(seed_dates) == 31
+    assert seed_dates[0] == today - timedelta(days=30)
+    assert seed_dates[-1] == today
+    assert all(
+        (next_date - current_date).days == 1
+        for current_date, next_date in zip(seed_dates, seed_dates[1:])
+    )
 
 
 @pytest.mark.asyncio
@@ -666,6 +716,20 @@ async def test_consume_logs_can_be_created_listed_and_filtered(api_db_session):
     result_logs = result.data.items[0].consumes
     assert [log.portion_g for log in result_logs] == [100, 100, 100, 250, 250]
     assert all(log.consumed_at is not None for log in result_logs)
+    assert {
+        log.model_dump(mode="json")["consumed_at"] for log in result_logs
+    } == {"2026-01-15"}
+    general_consumed_at = {
+        log.model_dump(mode="json")["consumed_at"]
+        for group in logs.data.items
+        for log in group.consumes
+        if log.consumed_at is not None
+    }
+    assert general_consumed_at
+    assert all(
+        date.fromisoformat(consumed_date).isoformat() == consumed_date
+        for consumed_date in general_consumed_at
+    )
     assert [
         (group.meal_type, [log.food.id for log in group.consumes])
         for group in logs.data.items
@@ -976,7 +1040,7 @@ async def test_consume_post_appends_only_to_requested_meal_and_consumption_date(
     assert [log.food.id for log in breakfast_logs] == [1, 2, 3]
     assert [log.id for log in breakfast_logs[:2]] == existing_ids
     assert breakfast_logs[2].id not in existing_ids
-    assert all(log.consumed_at.date() == consumed_at.date() for log in breakfast_logs)
+    assert all(log.consumed_at == consumed_at.date() for log in breakfast_logs)
     assert [
         (log.food_id, log.meal_type, log.consumed_at.date()) for log in all_logs
     ] == [
@@ -1176,13 +1240,13 @@ async def test_consume_logs_only_return_authenticated_users_records(api_db_sessi
     ] == [4, 1]
     assert date_filtered.data.has_more is False
     assert date_filtered.data.next_cursor is None
-    assert grouped_page.data.items[0].consumed_at == "260116"
+    assert grouped_page.data.items[0].consumed_at == date(2026, 1, 16)
     assert [
         log.food.id for log in grouped_page.data.items[0].consumes
     ] == [3]
     assert grouped_page.data.next_cursor == "260115"
     assert grouped_page.data.has_more is True
-    assert grouped_second_page.data.items[0].consumed_at == "260115"
+    assert grouped_second_page.data.items[0].consumed_at == date(2026, 1, 15)
     assert [
         (log.meal_type, log.food.id)
         for log in grouped_second_page.data.items[0].consumes
@@ -1574,7 +1638,8 @@ def test_consume_seeder_adds_ten_foods_per_date_idempotently(monkeypatch):
         )
         session.commit()
 
-    assert seeds.run_seeding_test_consumes() == 20
+    seed_dates = seeds._get_seed_consume_dates(date.today())
+    assert seeds.run_seeding_test_consumes() == 31 * seeds.CONSUMES_PER_DATE
     assert seeds.run_seeding_test_consumes() == 0
 
     with session_local() as session:
@@ -1586,8 +1651,8 @@ def test_consume_seeder_adds_ten_foods_per_date_idempotently(monkeypatch):
             .all()
         )
         assert (profile.get_age(), profile.gender, profile.weight) == (30, "male", 70)
-        assert len(consumes) == 20
-        for seed_date in seeds.SEED_CONSUME_DATES:
+        assert len(consumes) == len(seed_dates) * seeds.CONSUMES_PER_DATE
+        for seed_date in seed_dates:
             daily_consumes = [
                 consume
                 for consume in consumes

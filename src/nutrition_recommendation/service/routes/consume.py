@@ -161,7 +161,7 @@ def _decode_grouped_consume_cursor(cursor: str) -> date:
 def _group_consume_logs_by_date(
     consumes: list[ConsumeEntity],
 ) -> list[ConsumeDateLogsDto]:
-    grouped: dict[str | None, list[ConsumeDateLogDto]] = {}
+    grouped: dict[date | None, list[ConsumeDateLogDto]] = {}
     for consume in consumes:
         consumed_at = consume.consumed_at
         if consumed_at is not None:
@@ -170,7 +170,7 @@ def _group_consume_logs_by_date(
                 if consumed_at.tzinfo is None
                 else consumed_at.astimezone(UTC)
             )
-        date_key = consumed_at.strftime("%y%m%d") if consumed_at is not None else None
+        date_key = consumed_at.date() if consumed_at is not None else None
         grouped.setdefault(date_key, []).append(
             ConsumeDateLogDto(
                 id=consume.id,

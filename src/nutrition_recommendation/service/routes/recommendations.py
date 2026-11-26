@@ -203,7 +203,7 @@ async def recommend_foods(
     has_more = len(foods_with_extra) > limit
     foods_page = foods_with_extra[:limit]
 
-    allergen_rules = AllergenRuleEngine()
+    allergen_rules = AllergenRuleEngine(db)
     user_allergens = [
         allergen.name.lower() for allergen in user_profile.allergens
     ]

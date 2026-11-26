@@ -479,6 +479,7 @@ async def test_consume_logs_filter_by_consumed_at_query_date(
     assert response.status_code == 200, response.text
     consumes = response.json()["data"]["items"][0]["consumes"]
     assert [consume["food"]["id"] for consume in consumes] == expected_food_ids
+    assert {consume["consumed_at"] for consume in consumes} == {"2026-11-20"}
     assert empty_response.status_code == 200, empty_response.text
     assert empty_response.json()["data"]["items"] == []
     assert range_response.status_code == 200, range_response.text
@@ -489,7 +490,10 @@ async def test_consume_logs_filter_by_consumed_at_query_date(
     ]
     assert grouped_response.status_code == 200, grouped_response.text
     grouped_item = grouped_response.json()["data"]["items"][0]
-    assert grouped_item["consumed_at"] == "261120"
+    assert grouped_item["consumed_at"] == "2026-11-20"
+    assert {
+        consume["consumed_at"] for consume in grouped_item["consumes"]
+    } == {"2026-11-20"}
     assert [
         consume["meal_type"] for consume in grouped_item["consumes"]
     ] == ["breakfast", "breakfast"]
@@ -498,12 +502,12 @@ async def test_consume_logs_filter_by_consumed_at_query_date(
     ] == expected_food_ids
     assert grouped_page_response.status_code == 200, grouped_page_response.text
     grouped_page = grouped_page_response.json()["data"]
-    assert grouped_page["items"][0]["consumed_at"] == "261121"
+    assert grouped_page["items"][0]["consumed_at"] == "2026-11-21"
     assert grouped_page["next_cursor"] == "261120"
     assert grouped_page["has_more"] is True
     assert grouped_next_page_response.status_code == 200, grouped_next_page_response.text
     grouped_next_page = grouped_next_page_response.json()["data"]
-    assert grouped_next_page["items"][0]["consumed_at"] == "261120"
+    assert grouped_next_page["items"][0]["consumed_at"] == "2026-11-20"
     assert [
         consume["food"]["id"]
         for consume in grouped_next_page["items"][0]["consumes"]

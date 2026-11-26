@@ -9,14 +9,14 @@ from nutrition_recommendation.storage.models.food import (
 )
 from nutrition_recommendation.storage.models.user import UserProfileEntity
 from nutrition_recommendation.storage.models.allergens import AllergensEntity
+from nutrition_recommendation.storage.models.allergens_keywords import (
+    AllergensKeywordsEntity,
+)
 
 CONSUME_MEAL_TYPES = (MealType.BREAKFAST, MealType.LUNCH, MealType.DINNER)
 CONSUMES_PER_DATE = 10
 SEED_CONSUME_USER_ID = 1
-SEED_CONSUME_DATES = (date(2026, 11, 24), date(2026, 11, 25))
-SEED_CONSUME_CURRENT_TIMESTAMP = datetime(
-    2026, 11, 25, 16, 54, 2, 218000, tzinfo=UTC
-)
+SEED_CONSUME_DAYS_BEFORE_TODAY = 30
 ALLERGEN_NAMES = (
     "susu",
     "telur",
@@ -28,6 +28,27 @@ ALLERGEN_NAMES = (
     "kerang-kerangan",
     "wijen",
 )
+ALLERGEN_KEYWORDS = {
+    "susu": ("susu", "krim", "keju"),
+    "kacang pohon": (
+        "almon",
+        "kenari",
+        "kacang mete",
+        "kacang hazel",
+        "biji jambu monyet",
+    ),
+    "gandum": ("gandum", "roti", "biskuit", "kerupuk mie"),
+}
+
+
+def _get_seed_consume_dates(today: date) -> tuple[date, ...]:
+    return tuple(
+        today - timedelta(days=days_before_today)
+        for days_before_today in range(
+            SEED_CONSUME_DAYS_BEFORE_TODAY, -1, -1
+        )
+    )
+
 
 def run_seeding_master():
   db = SessionLocal()
@@ -107,6 +128,60 @@ def run_seeding_allergens() -> int:
       db.close()
 
 
+def run_seeding_allergens_keywords() -> int:
+    db = SessionLocal()
+    try:
+      allergen_names = tuple(ALLERGEN_KEYWORDS)
+      allergens = (
+          db.query(AllergensEntity)
+          .filter(AllergensEntity.name.in_(allergen_names))
+          .all()
+      )
+      allergen_ids = {allergen.name: allergen.id for allergen in allergens}
+      missing_allergens = set(allergen_names) - allergen_ids.keys()
+      if missing_allergens:
+          raise ValueError(
+              "Cannot seed keywords without allergens: "
+              + ", ".join(sorted(missing_allergens))
+          )
+
+      allergen_ids_to_names = {
+          allergen_id: name for name, allergen_id in allergen_ids.items()
+      }
+      existing_keywords = {
+          (allergen_ids_to_names[keyword.allergen_id], keyword.keyword)
+          for keyword in (
+              db.query(AllergensKeywordsEntity)
+              .filter(
+                  AllergensKeywordsEntity.allergen_id.in_(
+                      allergen_ids.values()
+                  )
+              )
+              .all()
+          )
+      }
+      missing_keywords = [
+          AllergensKeywordsEntity(
+              allergen_id=allergen_ids[allergen_name],
+              keyword=keyword,
+          )
+          for allergen_name, keywords in ALLERGEN_KEYWORDS.items()
+          for keyword in keywords
+          if (allergen_name, keyword) not in existing_keywords
+      ]
+      if not missing_keywords:
+          return 0
+
+      db.add_all(missing_keywords)
+      db.commit()
+      return len(missing_keywords)
+    except Exception:
+      db.rollback()
+      raise
+    finally:
+      db.close()
+
+
 def run_seeding_test_consumes() -> int:
   db = SessionLocal()
   try:
@@ -129,7 +204,7 @@ def run_seeding_test_consumes() -> int:
 
     food_indexes = {food.id: index for index, food in enumerate(foods)}
     seeded_count = 0
-    for seed_date in SEED_CONSUME_DATES:
+    for seed_date in _get_seed_consume_dates(date.today()):
       start_of_day = datetime.combine(seed_date, time.min, tzinfo=UTC)
       end_of_day = start_of_day + timedelta(days=1)
       existing_consumes = (
@@ -160,11 +235,6 @@ def run_seeding_test_consumes() -> int:
       for food in missing_foods:
         index = food_indexes[food.id]
         consumed_at = start_of_day + timedelta(hours=8 + index)
-        if (
-            seed_date == date(2026, 11, 25)
-            and index == CONSUMES_PER_DATE - 1
-        ):
-          consumed_at = SEED_CONSUME_CURRENT_TIMESTAMP
         db.add(
             ConsumeEntity(
                 user_id=profile.id,
@@ -193,6 +263,7 @@ if __name__ == "__main__":
   try:
     run_seeding_master()
     run_seeding_allergens()
+    run_seeding_allergens_keywords()
     run_seeding_test_consumes()
   except Exception as e:
     print(f"[Error]: {e}")

@@ -2,8 +2,11 @@ from dataclasses import dataclass
 from math import sqrt
 from typing import Dict, List, Set, Tuple
 
+from sqlalchemy.orm import Session
+
 from nutrition_recommendation.storage.models.food import FoodEntity
 from nutrition_recommendation.storage.models.user import UserProfileEntity
+from nutrition_recommendation.storage.models.allergens import AllergensEntity
 
 FOOD_NUTRIENT_REFERENCE_G = 100
 MACRO_CALORIE_RATIOS = (0.5, 0.2, 0.3)
@@ -96,20 +99,20 @@ def _cosine_similarity(
     ) / (food_magnitude * target_magnitude)
 
 class AllergenRuleEngine:
-    def __init__(self):
-        # Default hierarchy of allergens and their derivatives
-        self.taxonomy_hierarchy: Dict[str, Set[str]] = {
-            "dairy": {"Serealia", "whey", "casein", "lactose", "butter", "cheese"},
-            "nuts": {"Kacang-kacangan", "almond", "walnut", "cashew", "hazelnut"},
-            "gluten": {"wheat", "barley", "rye", "malt"}
-        }
+    def __init__(self, db: Session):
+        self.db = db
 
     def _expand_user_allergens(self, user_base_allergens: List[str]) -> Set[str]:
         """Aturan 1 (Forward Chaining): Perluas alergen user berdasarkan taksonomi hierarki."""
-        expanded = set(user_base_allergens)
-        for allergen in user_base_allergens:
-            if allergen in self.taxonomy_hierarchy:
-                expanded.update(self.taxonomy_hierarchy[allergen])
+        allergen_names = {allergen.lower() for allergen in user_base_allergens}
+        expanded = set(allergen_names)
+        allergens = (
+            self.db.query(AllergensEntity)
+            .filter(AllergensEntity.name.in_(allergen_names))
+            .all()
+        )
+        for allergen in allergens:
+            expanded.update(keyword.keyword.lower() for keyword in allergen.keywords)
         return expanded
 
     #to check if the food is safe for the user based on their allergens
@@ -131,7 +134,6 @@ class AllergenRuleEngine:
                 return False, f"Tidak aman: Teks komposisi menyebutkan '{allergen}'"
 
         return True, "Aman dikonsumsi"
-
 
 #         import numpy as np
 # from  
