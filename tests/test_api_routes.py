@@ -2,11 +2,12 @@ from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from sqlalchemy import create_engine, func
 from sqlalchemy.orm import sessionmaker
 
 from nutrition_recommendation.service.dto.consume import (
+    ConsumeLogsDeleteRequestDto,
     ConsumeRequestDto,
 )
 from nutrition_recommendation.service.dto.profile import (
@@ -24,7 +25,7 @@ from nutrition_recommendation.service.routes.food_rules import (
     AllergenRuleEngine,
     find_best_portions,
 )
-from nutrition_recommendation.service import utils
+from nutrition_recommendation.service import app, utils
 from nutrition_recommendation.storage.db import Base
 from nutrition_recommendation.storage.models import (
     AccountEntity,
@@ -72,6 +73,23 @@ def test_consume_request_accepts_snake_case_meal_payloads(
         meal["food_ids"] for meal in meals
     ]
     assert request.consumed_at == "2026-01-15"
+
+
+def test_openapi_documents_bearer_auth_for_protected_routes_only():
+    schema = app.openapi()
+
+    assert schema["components"]["securitySchemes"]["HTTPBearer"] == {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+    }
+    assert schema["paths"]["/consume/analytics/monthly"]["get"]["security"] == [
+        {"HTTPBearer": []}
+    ]
+    assert schema["paths"]["/consume/me"]["delete"]["security"] == [
+        {"HTTPBearer": []}
+    ]
+    assert "security" not in schema["paths"]["/auth/sign_in"]["post"]
 
 
 @pytest.mark.asyncio
@@ -1282,6 +1300,138 @@ async def test_consume_logs_reject_invalid_date_filter_combinations(
 
 
 @pytest.mark.asyncio
+async def test_consume_logs_can_be_deleted_from_grouped_results_by_single_or_batch_ids(
+    api_db_session,
+):
+    with api_db_session() as session:
+        current_account = AccountEntity(username="consume-delete-current")
+        other_account = AccountEntity(username="consume-delete-other")
+        session.add_all([current_account, other_account])
+        session.flush()
+        current_profile = UserProfileEntity(
+            birth=datetime(1996, 1, 1),
+            gender="male",
+            weight=70,
+            account_id=current_account.id,
+        )
+        other_profile = UserProfileEntity(
+            birth=datetime(1996, 1, 1),
+            gender="female",
+            weight=60,
+            account_id=other_account.id,
+        )
+        session.add_all([current_profile, other_profile])
+        session.flush()
+        food = FoodEntity(
+            name="Consume deletion food",
+            carbs=1,
+            protein=2,
+            fat=3,
+            total_calories=4,
+            water=5,
+            group_id=1,
+            type_id=1,
+        )
+        session.add(food)
+        session.flush()
+        food_id = food.id
+        current_profile_id = current_profile.id
+        current_account_id = current_account.id
+        other_profile_id = other_profile.id
+        session.add_all(
+            [
+                ConsumeEntity(
+                    user_id=current_profile_id,
+                    food_id=food_id,
+                    meal_type=MealType.BREAKFAST,
+                    consumed_at=datetime(2026, 1, 15, tzinfo=UTC),
+                ),
+                ConsumeEntity(
+                    user_id=current_profile_id,
+                    food_id=food_id,
+                    meal_type=MealType.LUNCH,
+                    consumed_at=datetime(2026, 1, 15, tzinfo=UTC),
+                ),
+                ConsumeEntity(
+                    user_id=current_profile_id,
+                    food_id=food_id,
+                    meal_type=MealType.DINNER,
+                    consumed_at=datetime(2026, 1, 16, tzinfo=UTC),
+                ),
+                ConsumeEntity(
+                    user_id=current_profile_id,
+                    food_id=food_id,
+                    meal_type=MealType.BREAKFAST,
+                    consumed_at=datetime(2026, 1, 17, tzinfo=UTC),
+                ),
+                ConsumeEntity(
+                    user_id=other_profile_id,
+                    food_id=food_id,
+                    meal_type=MealType.BREAKFAST,
+                    consumed_at=datetime(2026, 1, 15, tzinfo=UTC),
+                ),
+            ]
+        )
+        session.commit()
+        other_consume_id = (
+            session.query(ConsumeEntity.id)
+            .filter(ConsumeEntity.user_id == other_profile_id)
+            .scalar()
+        )
+
+    request = Request(
+        {
+            "type": "http",
+            "state": {"user_id": str(current_account_id)},
+        }
+    )
+    with api_db_session() as db:
+        grouped_page = await consume.get_user_consume_logs(
+            request,
+            meal_type=None,
+            group_by="consumed_at",
+            consumed_at=None,
+            start_date=None,
+            end_date=None,
+            cursor=None,
+            limit=20,
+            db=db,
+        )
+        grouped_ids = [
+            log.id
+            for group in grouped_page.data.items
+            for log in group.consumes
+        ]
+        batch_result = await consume.delete_user_consume_logs(
+            request,
+            ConsumeLogsDeleteRequestDto(ids=grouped_ids[:2]),
+            db=db,
+        )
+        single_result = await consume.delete_user_consume_logs(
+            request,
+            ConsumeLogsDeleteRequestDto(ids=[grouped_ids[2]]),
+            db=db,
+        )
+
+        assert batch_result.data.deleted_ids == grouped_ids[:2]
+        assert single_result.data.deleted_ids == [grouped_ids[2]]
+        with pytest.raises(HTTPException) as error:
+            await consume.delete_user_consume_logs(
+                request,
+                ConsumeLogsDeleteRequestDto(ids=[grouped_ids[3], other_consume_id]),
+                db=db,
+            )
+        assert error.value.status_code == 404
+
+        remaining_ids = {
+            consume_id
+            for (consume_id,) in db.query(ConsumeEntity.id).all()
+        }
+
+    assert remaining_ids == {grouped_ids[3], other_consume_id}
+
+
+@pytest.mark.asyncio
 async def test_daily_total_consumption_aggregates_current_profile_by_meal(api_db_session):
     with api_db_session() as session:
         current_account = AccountEntity(username="current")
@@ -1353,6 +1503,112 @@ async def test_daily_total_consumption_aggregates_current_profile_by_meal(api_db
     assert result.data.breakfast_total == 100
     assert result.data.lunch_total == 250
     assert result.data.dinner_total == 0
+
+
+@pytest.mark.asyncio
+async def test_monthly_consumption_analytics_scales_portions_and_reports_consistency(
+    api_db_session,
+):
+    with api_db_session() as session:
+        current_account = AccountEntity(username="monthly-analytics-current")
+        other_account = AccountEntity(username="monthly-analytics-other")
+        session.add_all([current_account, other_account])
+        session.flush()
+        current_profile = UserProfileEntity(
+            birth=datetime(1996, 1, 1),
+            gender="male",
+            weight=70,
+            account_id=current_account.id,
+        )
+        other_profile = UserProfileEntity(
+            birth=datetime(1996, 1, 1),
+            gender="female",
+            weight=60,
+            account_id=other_account.id,
+        )
+        session.add_all([current_profile, other_profile])
+        session.flush()
+        food = FoodEntity(
+            name="Monthly analytics food",
+            carbs=20,
+            protein=10,
+            fat=5,
+            fibre=2,
+            total_calories=150,
+            water=30,
+            group_id=1,
+            type_id=1,
+        )
+        session.add(food)
+        session.flush()
+        session.add_all(
+            [
+                ConsumeEntity(
+                    user_id=current_profile.id,
+                    food_id=food.id,
+                    meal_type=MealType.BREAKFAST,
+                    portion_g=50,
+                    consumed_at=datetime(2024, 2, 1, tzinfo=UTC),
+                ),
+                ConsumeEntity(
+                    user_id=current_profile.id,
+                    food_id=food.id,
+                    meal_type=MealType.DINNER,
+                    portion_g=200,
+                    consumed_at=datetime(2024, 2, 29, tzinfo=UTC),
+                ),
+                ConsumeEntity(
+                    user_id=current_profile.id,
+                    food_id=food.id,
+                    meal_type=MealType.LUNCH,
+                    portion_g=100,
+                    consumed_at=datetime(2024, 1, 31, tzinfo=UTC),
+                ),
+                ConsumeEntity(
+                    user_id=current_profile.id,
+                    food_id=food.id,
+                    meal_type=MealType.LUNCH,
+                    portion_g=100,
+                    consumed_at=datetime(2024, 3, 1, tzinfo=UTC),
+                ),
+                ConsumeEntity(
+                    user_id=other_profile.id,
+                    food_id=food.id,
+                    meal_type=MealType.LUNCH,
+                    portion_g=100,
+                    consumed_at=datetime(2024, 2, 15, tzinfo=UTC),
+                ),
+            ]
+        )
+        session.commit()
+        account_id = current_account.id
+
+    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
+    with api_db_session() as db:
+        result = await consume.get_monthly_consumption_analytics(
+            request=request,
+            year=2024,
+            month=2,
+            db=db,
+        )
+
+    assert result.data.days_in_month == 29
+    assert result.data.days_logged == 2
+    assert result.data.consistency_percentage == pytest.approx(6.9)
+    assert result.data.monthly_totals.model_dump() == {
+        "carbs": 50,
+        "protein": 25,
+        "fat": 12.5,
+        "fibre": 5,
+        "total_calories": 375,
+        "water": 75,
+    }
+    assert len(result.data.daily_intake) == 29
+    assert result.data.daily_intake[0].consumed is True
+    assert result.data.daily_intake[0].nutrients.carbs == 10
+    assert result.data.daily_intake[1].consumed is False
+    assert result.data.daily_intake[1].nutrients.carbs == 0
+    assert result.data.daily_intake[-1].nutrients.carbs == 40
 
 
 @pytest.mark.asyncio

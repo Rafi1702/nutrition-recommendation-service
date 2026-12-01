@@ -23,9 +23,13 @@ def _account_id_from_payload(payload: dict) -> int | None:
 
 
 class JWTAuthMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app, excluded_paths:tuple[str] = ("/docs", "/redoc", "/openapi.json", "/auth")):
+        super().__init__(app)
+        self.excluded_paths = excluded_paths
+
     async def dispatch(self, request: Request, call_next) -> Response:
         path = request.url.path
-        EXCLUDED_PATHS = ("/docs", "/redoc", "/openapi.json", "/auth")
+        EXCLUDED_PATHS = self.excluded_paths
         if path in EXCLUDED_PATHS or path.startswith(EXCLUDED_PATHS):
             return await call_next(request)
         authorization = request.headers.get("Authorization", "")

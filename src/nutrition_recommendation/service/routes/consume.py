@@ -1,5 +1,6 @@
 import base64
 import binascii
+import calendar
 import json
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
@@ -16,12 +17,19 @@ from nutrition_recommendation.service.dto import (
 from nutrition_recommendation.service.dto.consume import (
     ConsumeDateLogDto,
     ConsumeDateLogsDto,
+    ConsumeLogsDeleteDataDto,
+    ConsumeLogsDeleteRequestDto,
+    ConsumeLogsDeleteResponseDto,
     ConsumeLogDto,
     ConsumeLogsDataDto,
     ConsumeLogsPageDataDto,
     ConsumeLogsPersonalPageDataDto,
     ConsumeLogsPersonalPageResponseDto,
     ConsumeMealLogsDto,
+    DailyNutrientIntakeDto,
+    MonthlyConsumptionAnalyticsDataDto,
+    MonthlyConsumptionAnalyticsResponseDto,
+    NutrientIntakeDto,
 )
 from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import get_db
@@ -374,6 +382,172 @@ async def get_user_consume_logs(
             items=items,
             next_cursor=next_cursor,
             has_more=has_more,
+        ),
+    )
+
+
+@router.delete("/me", response_model=ConsumeLogsDeleteResponseDto)
+@async_error_handler
+async def delete_user_consume_logs(
+    request: Request,
+    consume_request: ConsumeLogsDeleteRequestDto,
+    db: Session = Depends(get_db),
+) -> ConsumeLogsDeleteResponseDto:
+    account_id = int(request.state.user_id)
+    user_profile = (
+        db.query(UserProfileEntity)
+        .filter(UserProfileEntity.account_id == account_id)
+        .first()
+    )
+    if user_profile is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User profile not found",
+        )
+
+    consume_ids = list(dict.fromkeys(consume_request.ids))
+    consumes = (
+        db.query(ConsumeEntity)
+        .filter(
+            ConsumeEntity.user_id == user_profile.id,
+            ConsumeEntity.id.in_(consume_ids),
+        )
+        .all()
+    )
+    if len(consumes) != len(consume_ids):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Consume logs not found",
+        )
+
+    try:
+        for consume in consumes:
+            db.delete(consume)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return ConsumeLogsDeleteResponseDto(
+        message="Consumption logs deleted successfully",
+        data=ConsumeLogsDeleteDataDto(deleted_ids=consume_ids),
+    )
+
+
+@router.get(
+    "/analytics/monthly",
+    response_model=MonthlyConsumptionAnalyticsResponseDto,
+)
+@async_error_handler
+async def get_monthly_consumption_analytics(
+    request: Request,
+    year: int = Query(..., ge=1, le=9998),
+    month: int = Query(..., ge=1, le=12),
+    db: Session = Depends(get_db),
+) -> MonthlyConsumptionAnalyticsResponseDto:
+    account_id = int(request.state.user_id)
+    user_profile = (
+        db.query(UserProfileEntity)
+        .filter(UserProfileEntity.account_id == account_id)
+        .first()
+    )
+    if user_profile is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User profile not found",
+        )
+
+    month_start = datetime(year, month, 1, tzinfo=UTC)
+    next_month_start = (
+        datetime(year + 1, 1, 1, tzinfo=UTC)
+        if month == 12
+        else datetime(year, month + 1, 1, tzinfo=UTC)
+    )
+    portion_ratio = ConsumeEntity.portion_g / 100.0
+    nutrient_columns = (
+        func.sum(FoodEntity.carbs * portion_ratio).label("carbs"),
+        func.sum(FoodEntity.protein * portion_ratio).label("protein"),
+        func.sum(FoodEntity.fat * portion_ratio).label("fat"),
+        func.sum(func.coalesce(FoodEntity.fibre, 0.0) * portion_ratio).label(
+            "fibre"
+        ),
+        func.sum(FoodEntity.total_calories * portion_ratio).label("total_calories"),
+        func.sum(FoodEntity.water * portion_ratio).label("water"),
+    )
+    rows = (
+        db.query(
+            func.date(ConsumeEntity.consumed_at).label("consumed_date"),
+            *nutrient_columns,
+        )
+        .join(FoodEntity, FoodEntity.id == ConsumeEntity.food_id)
+        .filter(
+            ConsumeEntity.user_id == user_profile.id,
+            ConsumeEntity.consumed_at >= month_start,
+            ConsumeEntity.consumed_at < next_month_start,
+        )
+        .group_by(func.date(ConsumeEntity.consumed_at))
+        .order_by(func.date(ConsumeEntity.consumed_at))
+        .all()
+    )
+
+    daily_totals: dict[date, NutrientIntakeDto] = {}
+    for row in rows:
+        consumed_date = date.fromisoformat(str(row.consumed_date))
+        daily_totals[consumed_date] = NutrientIntakeDto(
+            carbs=round(float(row.carbs or 0), 2),
+            protein=round(float(row.protein or 0), 2),
+            fat=round(float(row.fat or 0), 2),
+            fibre=round(float(row.fibre or 0), 2),
+            total_calories=round(float(row.total_calories or 0), 2),
+            water=round(float(row.water or 0), 2),
+        )
+
+    days_in_month = calendar.monthrange(year, month)[1]
+    zero_intake = NutrientIntakeDto(
+        carbs=0,
+        protein=0,
+        fat=0,
+        fibre=0,
+        total_calories=0,
+        water=0,
+    )
+    monthly_totals = NutrientIntakeDto(
+        **{
+            nutrient: round(
+                sum(getattr(intake, nutrient) for intake in daily_totals.values()),
+                2,
+            )
+            for nutrient in NutrientIntakeDto.model_fields
+        }
+    )
+    daily_intake = []
+    for day in range(1, days_in_month + 1):
+        consumed_date = date(year, month, day)
+        daily_intake.append(
+            DailyNutrientIntakeDto(
+                date=consumed_date,
+                consumed=consumed_date in daily_totals,
+                nutrients=daily_totals.get(
+                    consumed_date,
+                    zero_intake.model_copy(),
+                ),
+            )
+        )
+
+    return MonthlyConsumptionAnalyticsResponseDto(
+        message="Monthly nutrition analytics retrieved successfully",
+        data=MonthlyConsumptionAnalyticsDataDto(
+            user_id=account_id,
+            year=year,
+            month=month,
+            days_in_month=days_in_month,
+            days_logged=len(daily_totals),
+            consistency_percentage=round(
+                len(daily_totals) / days_in_month * 100,
+                2,
+            ),
+            monthly_totals=monthly_totals,
+            daily_intake=daily_intake,
         ),
     )
 

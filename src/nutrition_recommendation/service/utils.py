@@ -8,6 +8,15 @@ from fastapi import HTTPException, status
 P = ParamSpec("P")
 R = TypeVar("R")
 
+def paginate_param(
+    cursor: int | None = None,
+    limit: int = 20,
+) -> dict[str, int | None]:
+    return {
+        "cursor": cursor,
+        "limit": limit,
+    }
+
 
 def async_error_handler(
     callback: Callable[P, Awaitable[R]],

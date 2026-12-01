@@ -57,6 +57,19 @@ either range parameter. The route resolves the profile belonging to the
 authenticated account and returns only that profile's logs for the requested
 meal and date range.
 
+`GET /consume/analytics/monthly?year=2026&month=11` returns monthly nutrient
+totals and a daily breakdown for the authenticated user. Nutrients are scaled
+by each logged portion, and every calendar day is included with zero values
+when no consumption was logged. `days_logged` counts dates with at least one
+consume record; `consistency_percentage` is `days_logged / days_in_month * 100`.
+This measures logging consistency, not whether nutrient targets were met.
+
+`DELETE /consume/me` deletes one or more logs belonging to the authenticated
+user. Send their IDs as `{"ids":[1,2]}`; a single ID uses a one-item list.
+This works with either `GET /consume/me` grouping mode because each consume
+entry includes its ID. If any requested ID is not found for that user, the
+request returns 404 and deletes none of them.
+
 First-page request:
 
 ```http

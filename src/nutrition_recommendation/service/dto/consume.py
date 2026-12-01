@@ -120,5 +120,49 @@ class ConsumeLogsPersonalPageResponseDto(
     data: ConsumeLogsPersonalPageDataDto
 
 
+class ConsumeLogsDeleteRequestDto(BaseModel):
+    ids: list[int] = Field(min_length=1)
+
+
+class ConsumeLogsDeleteDataDto(BaseModel):
+    deleted_ids: list[int]
+
+
+class ConsumeLogsDeleteResponseDto(ResponseDto[ConsumeLogsDeleteDataDto]):
+    data: ConsumeLogsDeleteDataDto
+
+
+class NutrientIntakeDto(BaseModel):
+    carbs: float
+    protein: float
+    fat: float
+    fibre: float
+    total_calories: float
+    water: float
+
+
+class DailyNutrientIntakeDto(BaseModel):
+    date: date
+    consumed: bool
+    nutrients: NutrientIntakeDto
+
+
+class MonthlyConsumptionAnalyticsDataDto(BaseModel):
+    user_id: int
+    year: int
+    month: int
+    days_in_month: int
+    days_logged: int
+    consistency_percentage: float
+    monthly_totals: NutrientIntakeDto
+    daily_intake: list[DailyNutrientIntakeDto]
+
+
+class MonthlyConsumptionAnalyticsResponseDto(
+    ResponseDto[MonthlyConsumptionAnalyticsDataDto]
+):
+    data: MonthlyConsumptionAnalyticsDataDto
+
+
 class ConsumeCreatedResponseDto(ResponseDto[ConsumeLogDto]):
     data: ConsumeLogDto
