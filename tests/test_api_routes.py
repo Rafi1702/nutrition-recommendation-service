@@ -1860,11 +1860,23 @@ def test_meal_type_enum_values():
     assert [meal_type.value for meal_type in MealType] == [1, 2, 3]
 
 
-def test_consume_seeder_adds_ten_foods_per_date_idempotently(monkeypatch):
+def test_consume_seeder_randomizes_foods_and_is_idempotent(monkeypatch):
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
     session_local = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr(seeds, "SessionLocal", session_local)
+    sample_call_count = 0
+
+    def sample_foods(population, count):
+        nonlocal sample_call_count
+        start = sample_call_count
+        sample_call_count += 1
+        return [
+            population[(start + offset) % len(population)]
+            for offset in range(count)
+        ]
+
+    monkeypatch.setattr(seeds.random, "sample", sample_foods)
 
     with session_local() as session:
         account = AccountEntity(username="consume-seeder-user", password="test")
@@ -1890,7 +1902,7 @@ def test_consume_seeder_adds_ten_foods_per_date_idempotently(monkeypatch):
                 group_id=1,
                 type_id=1,
             )
-            for food_id in range(1, seeds.CONSUMES_PER_DATE + 1)
+            for food_id in range(1, seeds.CONSUMES_PER_DATE * 2 + 1)
         )
         session.commit()
 
@@ -1908,6 +1920,9 @@ def test_consume_seeder_adds_ten_foods_per_date_idempotently(monkeypatch):
         )
         assert (profile.get_age(), profile.gender, profile.weight) == (30, "male", 70)
         assert len(consumes) == len(seed_dates) * seeds.CONSUMES_PER_DATE
+        assert {consume.food_id for consume in consumes} == set(
+            range(1, seeds.CONSUMES_PER_DATE * 2 + 1)
+        )
         for seed_date in seed_dates:
             daily_consumes = [
                 consume
@@ -1915,6 +1930,9 @@ def test_consume_seeder_adds_ten_foods_per_date_idempotently(monkeypatch):
                 if consume.consumed_at.date() == seed_date
             ]
             assert len(daily_consumes) == seeds.CONSUMES_PER_DATE
+            assert len({consume.food_id for consume in daily_consumes}) == (
+                seeds.CONSUMES_PER_DATE
+            )
             assert {
                 meal_type: sum(
                     consume.meal_type == meal_type for consume in daily_consumes

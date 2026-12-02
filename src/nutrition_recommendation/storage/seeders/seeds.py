@@ -1,3 +1,4 @@
+import random
 from datetime import UTC, date, datetime, time, timedelta
 
 from nutrition_recommendation.storage.db import Base, SessionLocal, engine
@@ -194,7 +195,6 @@ def run_seeding_test_consumes() -> int:
     foods = (
         db.query(FoodEntity)
         .order_by(FoodEntity.id)
-        .limit(CONSUMES_PER_DATE)
         .all()
     )
     if len(foods) < CONSUMES_PER_DATE:
@@ -202,7 +202,6 @@ def run_seeding_test_consumes() -> int:
           f"At least {CONSUMES_PER_DATE} foods are required to seed consumes"
       )
 
-    food_indexes = {food.id: index for index, food in enumerate(foods)}
     seeded_count = 0
     for seed_date in _get_seed_consume_dates(date.today()):
       start_of_day = datetime.combine(seed_date, time.min, tzinfo=UTC)
@@ -224,16 +223,16 @@ def run_seeding_test_consumes() -> int:
 
       existing_food_ids = {consume.food_id for consume in existing_consumes}
       missing_count = CONSUMES_PER_DATE - len(existing_consumes)
-      missing_foods = [
+      available_foods = [
           food for food in foods if food.id not in existing_food_ids
-      ][:missing_count]
-      if len(missing_foods) < missing_count:
+      ]
+      if len(available_foods) < missing_count:
         raise ValueError(
             f"Not enough unused foods to seed {seed_date} consumes"
         )
+      missing_foods = random.sample(available_foods, missing_count)
 
-      for food in missing_foods:
-        index = food_indexes[food.id]
+      for index, food in enumerate(missing_foods, start=len(existing_consumes)):
         consumed_at = start_of_day + timedelta(hours=8 + index)
         db.add(
             ConsumeEntity(
