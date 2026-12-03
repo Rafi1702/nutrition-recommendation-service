@@ -421,8 +421,10 @@ async def delete_user_consume_logs(
         )
 
     try:
-        for consume in consumes:
-            db.delete(consume)
+        db.query(ConsumeEntity).filter(
+            ConsumeEntity.user_id == user_profile.id,
+            ConsumeEntity.id.in_(consume_ids),
+        ).delete(synchronize_session=False)
         db.commit()
     except Exception:
         db.rollback()
