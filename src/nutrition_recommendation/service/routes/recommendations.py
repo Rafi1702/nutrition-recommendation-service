@@ -16,7 +16,13 @@ from nutrition_recommendation.service.dto.food import (
     FoodNutrientsDto,
     FoodResponseDto,
 )
-from nutrition_recommendation.service.routes.food_rules import AllergenRuleEngine
+from nutrition_recommendation.service.routes.rules.personalized_food_rules import (
+    FOOD_NUTRIENT_REFERENCE_G,
+    MAX_RECOMMENDATIONS_PER_MEAL,
+    PersonalizedFoodRulesEngine,
+    macro_targets_for_calories,
+    rank_foods_by_macro_similarity,
+)
 from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import get_db
 from nutrition_recommendation.storage.models import (
@@ -28,37 +34,13 @@ from nutrition_recommendation.storage.models import (
 
 router = APIRouter()
 
-FOOD_NUTRIENT_REFERENCE_G = 100
-MACRO_CALORIE_RATIOS = (0.5, 0.2, 0.3)
-MACRO_CALORIES_PER_GRAM = (4, 4, 9)
 MAX_PORTION_G = 1000
-MAX_RECOMMENDATIONS_PER_MEAL = 5
 MealName = Literal["breakfast", "lunch", "dinner"]
 MEAL_TYPES: tuple[tuple[MealName, MealType], ...] = (
     ("breakfast", MealType.BREAKFAST),
     ("lunch", MealType.LUNCH),
     ("dinner", MealType.DINNER),
 )
-
-
-def _macro_targets_for_calories(target_calories: float) -> np.ndarray:
-    return np.array(
-        [
-            target_calories * ratio / calories_per_gram
-            for ratio, calories_per_gram in zip(
-                MACRO_CALORIE_RATIOS, MACRO_CALORIES_PER_GRAM, strict=True
-            )
-        ],
-        dtype=float,
-    )
-
-
-def _cosine_similarity(food_macros: np.ndarray, target_macros: np.ndarray) -> float:
-    food_magnitude = float(np.linalg.norm(food_macros))
-    target_magnitude = float(np.linalg.norm(target_macros))
-    if food_magnitude == 0 or target_magnitude == 0:
-        return 0.0
-    return float(np.dot(food_macros, target_macros) / (food_magnitude * target_magnitude))
 
 
 def _today_consumed_macros(
@@ -97,19 +79,7 @@ def _recommend_meal_foods(
     if not np.any(remaining_macros > 0):
         return []
 
-    scored_foods = []
-    for food in foods:
-        food_macros = np.array((food.carbs, food.protein, food.fat), dtype=float)
-        if np.any(food_macros < 0):
-            continue
-        scored_foods.append(
-            (
-                food,
-                _cosine_similarity(food_macros, remaining_macros),
-            )
-        )
-
-    scored_foods.sort(key=lambda item: (-item[1], item[0].id or 0))
+    scored_foods = rank_foods_by_macro_similarity(foods, remaining_macros)
     selected_foods = scored_foods[:limit]
     if not selected_foods:
         return []
@@ -204,7 +174,7 @@ async def recommend_foods(
         .all()
     )
 
-    allergen_rules = AllergenRuleEngine(db)
+    allergen_rules = PersonalizedFoodRulesEngine(db)
     user_allergens = [
         allergen.name.lower() for allergen in user_profile.allergens
     ]
@@ -246,7 +216,10 @@ async def recommend_foods(
                 detail=f"A positive calorie target is required for {meal_name}",
             )
 
-        target_macros = _macro_targets_for_calories(target_calories)
+        target_macros = np.array(
+            macro_targets_for_calories(target_calories),
+            dtype=float,
+        )
         consumed_macros = _today_consumed_macros(
             db, user_profile.id, meal_type
         )

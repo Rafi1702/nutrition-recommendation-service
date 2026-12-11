@@ -2,6 +2,7 @@ from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+import numpy as np
 from fastapi import HTTPException, Request
 from sqlalchemy import create_engine, func
 from sqlalchemy.orm import sessionmaker
@@ -21,9 +22,10 @@ from nutrition_recommendation.service.routes import (
     profile,
     recommendations,
 )
-from nutrition_recommendation.service.routes.food_rules import (
-    AllergenRuleEngine,
+from nutrition_recommendation.service.routes.rules.personalized_food_rules import (
+    PersonalizedFoodRulesEngine,
     find_best_portions,
+    macro_targets_for_calories,
 )
 from nutrition_recommendation.service import app, utils
 from nutrition_recommendation.storage.db import Base
@@ -185,7 +187,7 @@ def test_allergen_rule_engine_uses_seeded_keywords(api_db_session):
         session.add(allergen)
         session.commit()
 
-        rules = AllergenRuleEngine(session)
+        rules = PersonalizedFoodRulesEngine(session)
 
         assert rules.expand_user_allergens(["susu"]) == {"susu", "laktosa"}
 
@@ -354,7 +356,7 @@ def test_food_recommendations_return_top_five_scored_foods_per_meal():
 
     result = recommendations._recommend_meal_foods(
         foods,
-        recommendations._macro_targets_for_calories(1200),
+        np.array(macro_targets_for_calories(1200)),
         "breakfast",
     )
 
@@ -363,7 +365,7 @@ def test_food_recommendations_return_top_five_scored_foods_per_meal():
     assert all(item.meal_type == "breakfast" for item in result)
     limited_result = recommendations._recommend_meal_foods(
         foods,
-        recommendations._macro_targets_for_calories(1200),
+        np.array(macro_targets_for_calories(1200)),
         "breakfast",
         limit=3,
     )
