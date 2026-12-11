@@ -46,8 +46,9 @@ class FoodPortionRecommendationDto(BaseModel):
     )
 
 
-class FoodRecommendationDataDto(CursorPageDataDto[FoodPortionRecommendationDto]):
+class FoodRecommendationDataDto(BaseModel):
     user_id: int
+    items: list[FoodPortionRecommendationDto]
 
 
 class FoodRecommendationResponseDto(ResponseDto[FoodRecommendationDataDto]):

@@ -13,7 +13,7 @@ class UserProfileDataDto(BaseModel):
     age: int
     gender: str
     weight: int
-    height: float | None
+    height: int
     activity: str
     bmi: float | None
     bmr: float | None
@@ -26,7 +26,7 @@ class UserProfileRequestFieldsDto(BaseModel):
 
     gender: str | None = None
     weight: int | None = None
-    height: float | None = None
+    height: int | None = None
     activity: str | None = None
     allergen_ids: list[int] = Field(default_factory=list)
 
@@ -35,6 +35,7 @@ class UserProfileCreateDto(UserProfileRequestFieldsDto):
     birth: date
     gender: str
     weight: int = Field(gt=0)
+    height: int = Field(gt=0)
 
 
 class UserProfileUpdateDto(UserProfileRequestFieldsDto):

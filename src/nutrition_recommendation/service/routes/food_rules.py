@@ -102,7 +102,7 @@ class AllergenRuleEngine:
     def __init__(self, db: Session):
         self.db = db
 
-    def _expand_user_allergens(self, user_base_allergens: List[str]) -> Set[str]:
+    def expand_user_allergens(self, user_base_allergens: List[str]) -> Set[str]:
         """Aturan 1 (Forward Chaining): Perluas alergen user berdasarkan taksonomi hierarki."""
         allergen_names = {allergen.lower() for allergen in user_base_allergens}
         expanded = set(allergen_names)
@@ -116,9 +116,17 @@ class AllergenRuleEngine:
         return expanded
 
     #to check if the food is safe for the user based on their allergens
-    def evaluate_food(self, food_item: Dict, user_base_allergens: List[str]) -> Tuple[bool, str]:
-      
-        all_user_allergens = self._expand_user_allergens(user_base_allergens)
+    def evaluate_food(
+        self,
+        food_item: Dict,
+        user_base_allergens: List[str],
+        expanded_allergens: Set[str] | None = None,
+    ) -> Tuple[bool, str]:
+        all_user_allergens = (
+            expanded_allergens
+            if expanded_allergens is not None
+            else self.expand_user_allergens(user_base_allergens)
+        )
         
         food_tags: Set[str] = set(food_item.get("tags", []))
         food_ingredients_text: str = food_item.get("ingredients_text", "").lower()

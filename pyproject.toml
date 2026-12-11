@@ -21,6 +21,7 @@ dependencies = [
     "selenium>=4.49.0",
     "sqlalchemy",
     "sqlmodel>=0.0.42",
+    "imagekitio[aiohttp]>=5.13.0",
 ]
 
 [project.scripts]

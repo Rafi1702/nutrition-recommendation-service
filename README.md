@@ -4,8 +4,8 @@
 remaining breakfast, lunch, and dinner nutrient needs. It subtracts today's
 (UTC) logged consumption for each meal, ranks foods by cosine similarity between
 their carbohydrate, protein, and fat profiles and the remaining macronutrient
-target, then uses bounded least squares to find portions for the ten highest
-matches. It returns up to ten food recommendations per meal as a flat `items`
+target, then uses bounded least squares to find portions for the five highest
+matches. It returns up to five food recommendations per meal as a flat `items`
 list; each item identifies its `meal_type` and includes the recommended portion
 in grams, estimated calories, quantified nutrients, and a cosine similarity
 score from 0 to 1.
@@ -13,16 +13,15 @@ Food nutrition values are treated as values per 100 g. Targets use a 50%
 carbohydrate, 20% protein, and 30% fat calorie split; these are general
 defaults, not medical or individualized clinical advice.
 
-Recommendations accept ID-cursor pagination with `cursor` (exclusive, optional)
-and `limit` (default 20, maximum 100). The response data retains `user_id` and
-returns paginated `items` with `next_cursor` and `has_more`. Each meal is scored
-against its own remaining macronutrient target after subtracting today's
-consumption for that meal. The cursor and `limit` page the eligible food pool
-used to create those recommendations. When no foods are available after
-allergen filtering, `items` is an empty list. Each page is selected from foods
-with positive calorie values before allergen filtering; the current allergen
-rule checks the food name only, so it is a best-effort filter rather than a
-reliable check of ingredients or cross-contamination.
+Each meal is scored against its own remaining macronutrient target after
+subtracting today's consumption for that meal. All foods with positive calorie
+values are considered before ranking, and `limit` (default 5, maximum 5) can
+reduce the number of recommendations returned for each meal. The response data
+retains `user_id` and returns `items` without pagination fields. When no foods
+are available after allergen filtering, `items` is an empty list. The current
+allergen rule checks the food name and its group/type labels, so it is a
+best-effort filter rather than a reliable check of ingredients or
+cross-contamination.
 
 Consumption records accept an optional `portion_g` (default 100 g) and record
 their creation time in UTC. Historical records are migrated with a 100 g

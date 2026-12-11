@@ -61,6 +61,7 @@ app.include_router(
 )
 app.include_router(consume.router, prefix="/consume", tags=["Consume"])
 app.include_router(profile.router, prefix="/user", tags=["Profile"])
+# app.include_router()
 
 
 def custom_openapi():

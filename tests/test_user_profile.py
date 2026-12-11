@@ -1,6 +1,7 @@
 from datetime import datetime
 
 import pytest
+from sqlalchemy import Integer
 
 from nutrition_recommendation.storage.models.user import ActivityLevel, UserProfileEntity
 
@@ -23,16 +24,11 @@ def test_get_bmi_calculates_from_weight_and_height_in_centimeters():
     assert profile.to_dict()["bmi"] == 22.86
 
 
-def test_get_bmi_returns_none_when_height_is_not_set():
-    profile = UserProfileEntity(
-        birth=_birth_date_for_age_30(),
-        gender="male",
-        weight=70,
-        height=None,
-        account_id=1,
-    )
+def test_height_is_a_required_integer_column():
+    height_column = UserProfileEntity.__table__.c.height
 
-    assert profile.get_bmi() is None
+    assert isinstance(height_column.type, Integer)
+    assert height_column.nullable is False
 
 
 def test_get_bmi_rejects_nonpositive_height():
@@ -65,18 +61,6 @@ def test_get_bmr_uses_revised_harris_benedict(gender, expected_bmr):
     )
 
     assert profile.get_bmr() == expected_bmr
-
-
-def test_get_bmr_returns_none_when_height_is_not_set():
-    profile = UserProfileEntity(
-        birth=_birth_date_for_age_30(),
-        gender="male",
-        weight=70,
-        height=None,
-        account_id=1,
-    )
-
-    assert profile.get_bmr() is None
 
 
 def test_get_bmr_rejects_unsupported_gender():
@@ -121,22 +105,12 @@ def test_activity_defaults_to_sedentary():
         birth=_birth_date_for_age_30(),
         gender="male",
         weight=70,
+        height=175,
         account_id=1,
     )
 
     assert profile.get_activity_multiplier() == 1.2
     assert profile.to_dict()["activity"] == ActivityLevel.SEDENTARY.value
-
-
-def test_get_tdee_returns_none_when_height_is_not_set():
-    profile = UserProfileEntity(
-        birth=_birth_date_for_age_30(),
-        gender="male",
-        weight=70,
-        account_id=1,
-    )
-
-    assert profile.get_tdee() is None
 
 
 def test_get_activity_multiplier_rejects_unsupported_activity_level():

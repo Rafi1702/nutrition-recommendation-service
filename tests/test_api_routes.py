@@ -33,6 +33,7 @@ from nutrition_recommendation.storage.models import (
     AllergensKeywordsEntity,
     ConsumeEntity,
     FoodEntity,
+    FoodGroupEntity,
     MealType,
 )
 from nutrition_recommendation.storage.models.user import UserProfileEntity
@@ -186,7 +187,7 @@ def test_allergen_rule_engine_uses_seeded_keywords(api_db_session):
 
         rules = AllergenRuleEngine(session)
 
-        assert rules._expand_user_allergens(["susu"]) == {"susu", "laktosa"}
+        assert rules.expand_user_allergens(["susu"]) == {"susu", "laktosa"}
 
 
 def test_seed_consume_dates_include_30_days_before_through_today():
@@ -282,7 +283,7 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
     request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db:
         result = await recommendations.recommend_foods(
-            request=request, db=db, cursor=None, limit=20
+            request=request, db=db, limit=5
         )
         user_profile = (
             db.query(UserProfileEntity)
@@ -302,7 +303,7 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
     assert all(recommendations_by_meal.values())
     for meal_name, meal_recommendations in recommendations_by_meal.items():
         target_calories = expected_needs[meal_name]
-        assert len(meal_recommendations) <= 10
+        assert len(meal_recommendations) <= 5
         assert all(item.portion_g > 0 for item in meal_recommendations)
         assert [
             item.similarity_score for item in meal_recommendations
@@ -335,7 +336,7 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
         )
 
 
-def test_food_recommendations_return_top_ten_scored_foods_per_meal():
+def test_food_recommendations_return_top_five_scored_foods_per_meal():
     foods = [
         FoodEntity(
             id=food_id,
@@ -357,9 +358,16 @@ def test_food_recommendations_return_top_ten_scored_foods_per_meal():
         "breakfast",
     )
 
-    assert len(result) == 10
-    assert [item.food.id for item in result] == list(range(1, 11))
+    assert len(result) == 5
+    assert [item.food.id for item in result] == list(range(1, 6))
     assert all(item.meal_type == "breakfast" for item in result)
+    limited_result = recommendations._recommend_meal_foods(
+        foods,
+        recommendations._macro_targets_for_calories(1200),
+        "breakfast",
+        limit=3,
+    )
+    assert [item.food.id for item in limited_result] == list(range(1, 4))
 
 
 @pytest.mark.asyncio
@@ -385,18 +393,18 @@ async def test_food_recommendations_return_empty_lists_when_no_foods_are_availab
     request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db:
         result = await recommendations.recommend_foods(
-            request=request, db=db, cursor=None, limit=20
+            request=request, db=db, limit=5
         )
 
     assert result.message == "Food recommendations retrieved successfully"
     assert result.data.user_id == account_id
     assert result.data.items == []
-    assert result.data.next_cursor is None
-    assert result.data.has_more is False
+    assert not hasattr(result.data, "next_cursor")
+    assert not hasattr(result.data, "has_more")
 
 
 @pytest.mark.asyncio
-async def test_food_recommendations_paginate_and_filter_food_names_by_allergen(
+async def test_food_recommendations_rank_full_catalog_and_filter_allergens(
     api_db_session,
 ):
     with api_db_session() as session:
@@ -415,16 +423,19 @@ async def test_food_recommendations_paginate_and_filter_food_names_by_allergen(
         session.add(user_profile)
         session.add_all(
             [
-                FoodEntity(
-                    name="Milk shake",
-                    carbs=12,
-                    protein=8,
-                    fat=4,
-                    total_calories=120,
-                    water=5,
-                    group_id=1,
-                    type_id=1,
-                ),
+                *[
+                    FoodEntity(
+                        name=f"Milk food {food_id}",
+                        carbs=12,
+                        protein=8,
+                        fat=4,
+                        total_calories=120,
+                        water=5,
+                        group_id=1,
+                        type_id=1,
+                    )
+                    for food_id in range(20)
+                ],
                 FoodEntity(
                     name="Rice",
                     carbs=28,
@@ -437,20 +448,10 @@ async def test_food_recommendations_paginate_and_filter_food_names_by_allergen(
                 ),
                 FoodEntity(
                     name="Chicken",
-                    carbs=0,
-                    protein=31,
+                    carbs=15,
+                    protein=6,
                     fat=4,
-                    total_calories=165,
-                    water=5,
-                    group_id=1,
-                    type_id=1,
-                ),
-                FoodEntity(
-                    name="Milk powder",
-                    carbs=10,
-                    protein=25,
-                    fat=26,
-                    total_calories=400,
+                    total_calories=120,
                     water=5,
                     group_id=1,
                     type_id=1,
@@ -462,29 +463,104 @@ async def test_food_recommendations_paginate_and_filter_food_names_by_allergen(
 
     request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db:
-        first_page = await recommendations.recommend_foods(
-            request=request, db=db, cursor=None, limit=2
+        result = await recommendations.recommend_foods(
+            request=request, db=db, limit=5
         )
-        second_page = await recommendations.recommend_foods(
-            request=request,
+
+    assert "Chicken" in {item.food.name for item in result.data.items}
+    assert all(not item.food.name.startswith("Milk") for item in result.data.items)
+    assert not hasattr(result.data, "next_cursor")
+    assert not hasattr(result.data, "has_more")
+
+
+@pytest.mark.asyncio
+async def test_food_recommendations_are_filtered_by_each_users_allergens(
+    api_db_session,
+):
+    with api_db_session() as session:
+        allergen_user = AccountEntity(username="allergen-recommendation-user")
+        unrestricted_user = AccountEntity(username="unrestricted-recommendation-user")
+        milk = AllergensEntity(name="susu")
+        dairy_group = FoodGroupEntity(name="Susu")
+        produce_group = FoodGroupEntity(name="Buah")
+        session.add_all(
+            [
+                allergen_user,
+                unrestricted_user,
+                milk,
+                dairy_group,
+                produce_group,
+            ]
+        )
+        session.flush()
+        session.add_all(
+            [
+                UserProfileEntity(
+                    birth=datetime(1996, 1, 1),
+                    gender="male",
+                    weight=70,
+                    height=175,
+                    account_id=allergen_user.id,
+                    allergens=[milk],
+                ),
+                UserProfileEntity(
+                    birth=datetime(1996, 1, 1),
+                    gender="male",
+                    weight=70,
+                    height=175,
+                    account_id=unrestricted_user.id,
+                ),
+                FoodEntity(
+                    name="Neutral item",
+                    carbs=15,
+                    protein=6,
+                    fat=4,
+                    total_calories=120,
+                    water=5,
+                    group_id=dairy_group.id,
+                    type_id=1,
+                ),
+                FoodEntity(
+                    name="Safe option",
+                    carbs=28,
+                    protein=3,
+                    fat=1,
+                    total_calories=130,
+                    water=5,
+                    group_id=produce_group.id,
+                    type_id=1,
+                ),
+            ]
+        )
+        session.commit()
+        allergen_user_id = allergen_user.id
+        unrestricted_user_id = unrestricted_user.id
+
+    with api_db_session() as db:
+        allergen_result = await recommendations.recommend_foods(
+            request=SimpleNamespace(
+                state=SimpleNamespace(user_id=str(allergen_user_id))
+            ),
             db=db,
-            cursor=first_page.data.next_cursor,
-            limit=2,
+            limit=5,
+        )
+        unrestricted_result = await recommendations.recommend_foods(
+            request=SimpleNamespace(
+                state=SimpleNamespace(user_id=str(unrestricted_user_id))
+            ),
+            db=db,
+            limit=5,
         )
 
-    assert first_page.data.next_cursor == 2
-    assert first_page.data.has_more is True
-    assert {
-        item.food.name
-        for item in first_page.data.items
-    } <= {"Rice"}
-
-    assert second_page.data.next_cursor is None
-    assert second_page.data.has_more is False
-    assert {
-        item.food.name
-        for item in second_page.data.items
-    } <= {"Chicken"}
+    allergen_food_names = {
+        item.food.name for item in allergen_result.data.items
+    }
+    unrestricted_food_names = {
+        item.food.name for item in unrestricted_result.data.items
+    }
+    assert "Neutral item" not in allergen_food_names
+    assert "Neutral item" in unrestricted_food_names
+    assert "Safe option" in allergen_food_names
 
 
 @pytest.mark.asyncio
@@ -531,9 +607,11 @@ async def test_food_recommendations_subtract_todays_consumed_portion(
     remaining_macros_by_meal: dict[str, tuple[float, float, float]] = {}
     recommend_meal_foods = recommendations._recommend_meal_foods
 
-    def capture_remaining_macros(foods, remaining_macros, meal_type):
+    def capture_remaining_macros(
+        foods, remaining_macros, meal_type, limit=5
+    ):
         remaining_macros_by_meal[meal_type] = tuple(remaining_macros)
-        return recommend_meal_foods(foods, remaining_macros, meal_type)
+        return recommend_meal_foods(foods, remaining_macros, meal_type, limit)
 
     monkeypatch.setattr(
         recommendations, "_recommend_meal_foods", capture_remaining_macros
@@ -541,7 +619,7 @@ async def test_food_recommendations_subtract_todays_consumed_portion(
     request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db:
         await recommendations.recommend_foods(
-            request=request, db=db, cursor=None, limit=20
+            request=request, db=db, limit=5
         )
         user_profile = db.query(UserProfileEntity).filter_by(id=profile_id).one()
         meal_targets = user_profile.get_daily_calorie_distribution()
@@ -611,7 +689,7 @@ def test_recommender_scales_portion_to_profile_meal_need_and_ranks_by_cosine():
 
 
 @pytest.mark.asyncio
-async def test_food_recommendations_require_profile_height(api_db_session):
+async def test_profile_update_rejects_clearing_required_height(api_db_session):
     with api_db_session() as session:
         account = AccountEntity(username="incomplete-recommendation-user")
         session.add(account)
@@ -621,7 +699,7 @@ async def test_food_recommendations_require_profile_height(api_db_session):
                 birth=datetime(1996, 1, 1),
                 gender="male",
                 weight=70,
-                height=None,
+                height=175,
                 account_id=account.id,
             )
         )
@@ -630,12 +708,14 @@ async def test_food_recommendations_require_profile_height(api_db_session):
 
     request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db, pytest.raises(HTTPException) as error:
-        await recommendations.recommend_foods(
-            request=request, db=db, cursor=None, limit=20
+        await profile.update_user_profile(
+            request=request,
+            updated_profile=UserProfileUpdateDto(height=None),
+            db=db,
         )
 
     assert error.value.status_code == 422
-    assert error.value.detail == "Height is required to calculate food recommendations"
+    assert error.value.detail == "height is required"
 
 
 @pytest.mark.asyncio
@@ -1312,12 +1392,14 @@ async def test_consume_logs_can_be_deleted_from_grouped_results_by_single_or_bat
             birth=datetime(1996, 1, 1),
             gender="male",
             weight=70,
+            height=175,
             account_id=current_account.id,
         )
         other_profile = UserProfileEntity(
             birth=datetime(1996, 1, 1),
             gender="female",
             weight=60,
+            height=165,
             account_id=other_account.id,
         )
         session.add_all([current_profile, other_profile])
@@ -1443,12 +1525,14 @@ async def test_daily_total_consumption_aggregates_current_profile_by_meal(api_db
             birth=datetime(1996, 1, 1),
             gender="male",
             weight=70,
+            height=175,
             account_id=current_account.id,
         )
         other_profile = UserProfileEntity(
             birth=datetime(1996, 1, 1),
             gender="female",
             weight=60,
+            height=165,
             account_id=other_account.id,
         )
         session.add_all([current_profile, other_profile])
@@ -1518,12 +1602,14 @@ async def test_monthly_consumption_analytics_scales_portions_and_reports_consist
             birth=datetime(1996, 1, 1),
             gender="male",
             weight=70,
+            height=175,
             account_id=current_account.id,
         )
         other_profile = UserProfileEntity(
             birth=datetime(1996, 1, 1),
             gender="female",
             weight=60,
+            height=165,
             account_id=other_account.id,
         )
         session.add_all([current_profile, other_profile])
@@ -1639,6 +1725,7 @@ async def test_get_user_profile_returns_birth(api_db_session):
             birth=datetime(1996, 1, 1),
             gender="female",
             weight=60,
+            height=165,
             account_id=account.id,
             allergens=allergens,
         )
@@ -1715,6 +1802,7 @@ async def test_create_user_profile_rejects_duplicate_and_unknown_allergens(
                 birth=datetime(1996, 1, 1),
                 gender="male",
                 weight=70,
+                height=175,
                 account_id=account.id,
             )
         )
@@ -1731,6 +1819,7 @@ async def test_create_user_profile_rejects_duplicate_and_unknown_allergens(
                     birth=date(1996, 1, 1),
                     gender="female",
                     weight=60,
+                    height=165,
                 ),
                 db=db,
             )
@@ -1748,6 +1837,7 @@ async def test_create_user_profile_rejects_duplicate_and_unknown_allergens(
                     birth=date(1996, 1, 1),
                     gender="female",
                     weight=60,
+                    height=165,
                     allergen_ids=[999],
                 ),
                 db=db,
@@ -1779,6 +1869,7 @@ async def test_profile_update_sets_clears_and_preserves_allergen_ids(api_db_sess
             birth=datetime(1996, 1, 1),
             gender="male",
             weight=70,
+            height=175,
             account_id=account.id,
             allergens=[allergens_to_add[0]],
         )
@@ -1837,6 +1928,7 @@ async def test_profile_update_rejects_unknown_allergen_ids(api_db_session):
             birth=datetime(1996, 1, 1),
             gender="male",
             weight=70,
+            height=175,
             account_id=account.id,
         )
         session.add(user_profile)

@@ -68,7 +68,7 @@ def _profile_to_dto(
 
 
 def _validate_profile_fields(
-    *, gender: str | None, height: float | None, activity: str | None
+    *, gender: str | None, height: int | None, activity: str | None
 ) -> tuple[str | None, str | None]:
     if gender is not None:
         try:
@@ -247,6 +247,11 @@ async def update_user_profile(
 
     updates = updated_profile.model_dump(exclude_unset=True)
     age = updates.pop("age", None)
+    if "height" in updates and updates["height"] is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="height is required",
+        )
     gender, activity = _validate_profile_fields(
         gender=updates.get("gender"),
         height=updates.get("height"),

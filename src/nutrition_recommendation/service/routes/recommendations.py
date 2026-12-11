@@ -32,7 +32,7 @@ FOOD_NUTRIENT_REFERENCE_G = 100
 MACRO_CALORIE_RATIOS = (0.5, 0.2, 0.3)
 MACRO_CALORIES_PER_GRAM = (4, 4, 9)
 MAX_PORTION_G = 1000
-RECOMMENDATIONS_PER_MEAL = 10
+MAX_RECOMMENDATIONS_PER_MEAL = 5
 MealName = Literal["breakfast", "lunch", "dinner"]
 MEAL_TYPES: tuple[tuple[MealName, MealType], ...] = (
     ("breakfast", MealType.BREAKFAST),
@@ -92,6 +92,7 @@ def _recommend_meal_foods(
     foods: list[FoodEntity],
     remaining_macros: np.ndarray,
     meal_type: MealName,
+    limit: int = MAX_RECOMMENDATIONS_PER_MEAL,
 ) -> list[FoodPortionRecommendationDto]:
     if not np.any(remaining_macros > 0):
         return []
@@ -108,10 +109,8 @@ def _recommend_meal_foods(
             )
         )
 
-    scored_foods.sort(
-        key=lambda item: (-item[1], item[0].id or 0)
-    )
-    selected_foods = scored_foods[:RECOMMENDATIONS_PER_MEAL]
+    scored_foods.sort(key=lambda item: (-item[1], item[0].id or 0))
+    selected_foods = scored_foods[:limit]
     if not selected_foods:
         return []
 
@@ -169,8 +168,11 @@ def _recommend_meal_foods(
 async def recommend_foods(
     request: Request,
     db: Session = Depends(get_db),
-    cursor: int | None = Query(default=None, ge=0),
-    limit: int = Query(default=20, gt=0, le=100),
+    limit: int = Query(
+        default=MAX_RECOMMENDATIONS_PER_MEAL,
+        gt=0,
+        le=MAX_RECOMMENDATIONS_PER_MEAL,
+    ),
 ) -> FoodRecommendationResponseDto:
     account_id = int(request.state.user_id)
     user_profile = (
@@ -191,27 +193,39 @@ async def recommend_foods(
             detail="Height is required to calculate food recommendations",
         )
 
-    foods_query = (
+    candidate_foods = (
         db.query(FoodEntity)
+        .options(
+            joinedload(FoodEntity.group),
+            joinedload(FoodEntity.type),
+        )
         .filter(FoodEntity.total_calories > 0)
         .order_by(FoodEntity.id)
+        .all()
     )
-    if cursor is not None:
-        foods_query = foods_query.filter(FoodEntity.id > cursor)
-
-    foods_with_extra = foods_query.limit(limit + 1).all()
-    has_more = len(foods_with_extra) > limit
-    foods_page = foods_with_extra[:limit]
 
     allergen_rules = AllergenRuleEngine(db)
     user_allergens = [
         allergen.name.lower() for allergen in user_profile.allergens
     ]
+    expanded_allergens = allergen_rules.expand_user_allergens(user_allergens)
     foods = [
         food
-        for food in foods_page
+        for food in candidate_foods
         if allergen_rules.evaluate_food(
-            {"ingredients_text": food.name}, user_allergens
+            {
+                "ingredients_text": " ".join(
+                    value
+                    for value in (
+                        food.name,
+                        food.group.name if food.group is not None else "",
+                        food.type.name if food.type is not None else "",
+                    )
+                    if value
+                )
+            },
+            user_allergens,
+            expanded_allergens,
         )[0]
     ]
     if not foods:
@@ -220,8 +234,6 @@ async def recommend_foods(
             data=FoodRecommendationDataDto(
                 user_id=account_id,
                 items=[],
-                next_cursor=foods_page[-1].id if has_more and foods_page else None,
-                has_more=has_more,
             ),
         )
 
@@ -241,7 +253,7 @@ async def recommend_foods(
         remaining_macros = np.maximum(0.0, target_macros - consumed_macros)
 
         meal_recommendations.extend(
-            _recommend_meal_foods(foods, remaining_macros, meal_name)
+            _recommend_meal_foods(foods, remaining_macros, meal_name, limit)
         )
 
     return FoodRecommendationResponseDto(
@@ -249,7 +261,5 @@ async def recommend_foods(
         data=FoodRecommendationDataDto(
             user_id=account_id,
             items=meal_recommendations,
-            next_cursor=foods_page[-1].id if has_more and foods_page else None,
-            has_more=has_more,
         ),
     )

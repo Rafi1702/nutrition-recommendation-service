@@ -3,7 +3,7 @@ from __future__ import annotations
 import enum
 from typing import TYPE_CHECKING, Optional
 from datetime import datetime
-from sqlalchemy import Column, Float, ForeignKey, Integer, String, DateTime, Table
+from sqlalchemy import Column, ForeignKey, Integer, String, DateTime, Table
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from nutrition_recommendation.storage.db import Base
 
@@ -52,7 +52,7 @@ class UserProfileEntity(Base):
     birth: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     gender: Mapped[str] = mapped_column(String, nullable=False)
     weight: Mapped[int] = mapped_column(Integer, nullable=False)
-    height: Mapped[float | None] = mapped_column(Float, nullable=True)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
     activity: Mapped[str] = mapped_column(
         String,
         nullable=False,
