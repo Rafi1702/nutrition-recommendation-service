@@ -1,6 +1,16 @@
+from enum import Enum
+
 from nutrition_recommendation.storage.db import Base
-from sqlalchemy import ForeignKey, Integer, String, Float
+from sqlalchemy import Enum as SQLAlchemyEnum
+from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+
+class AvailableTimes(Enum):
+  MORNING = "morning"
+  AFTERNOON = "afternoon"
+  EVENING = "evening"
+  ANYTIME = "anytime"
 
 
 '''
@@ -41,8 +51,25 @@ class FoodEntity(Base):
   protein: Mapped[float] = mapped_column(Float, nullable=False)
   fat: Mapped[float] = mapped_column(Float, nullable=False)
   fibre: Mapped[float] = mapped_column(Float, nullable=True)
+  high_sugar: Mapped[bool] = mapped_column(
+      Boolean, nullable=False, default=False, server_default=false()
+  )
   total_calories: Mapped[int] = mapped_column(Integer, nullable=False)
   water: Mapped[float] = mapped_column(Float, nullable=False)
+  available_time: Mapped[AvailableTimes] = mapped_column(
+      SQLAlchemyEnum(
+          AvailableTimes,
+          values_callable=lambda enum_type: [
+              member.value for member in enum_type
+          ],
+          name="availabletimes",
+          native_enum=False,
+          create_constraint=True,
+      ),
+      nullable=False,
+      default=AvailableTimes.ANYTIME,
+      server_default=AvailableTimes.ANYTIME.value,
+  )
   group_id: Mapped[int] = mapped_column(
       Integer, ForeignKey("groups.id"), nullable=False
   )
@@ -53,7 +80,7 @@ class FoodEntity(Base):
   type: Mapped["FoodTypeEntity"] = relationship(back_populates="foods")
 
   def __repr__(self):
-      return f"<FoodEntity(id={self.id}, name={self.name}, carbs={self.carbs}, protein={self.protein}, fat={self.fat}, total_calories={self.total_calories}, water={self.water}, group_id={self.group_id}, type_id={self.type_id})>"
+      return f"<FoodEntity(id={self.id}, name={self.name}, carbs={self.carbs}, protein={self.protein}, fat={self.fat}, high_sugar={self.high_sugar}, total_calories={self.total_calories}, water={self.water}, available_time={self.available_time}, group_id={self.group_id}, type_id={self.type_id})>"
 
   def to_dict(self):
       return {
@@ -62,8 +89,10 @@ class FoodEntity(Base):
           "carbs": self.carbs,
           "protein": self.protein,
           "fat": self.fat,
+          "high_sugar": self.high_sugar,
           "total_calories": self.total_calories,
           "water": self.water,
+          "available_time": self.available_time.value,
           "group_id": self.group_id,
           "type_id": self.type_id
       }

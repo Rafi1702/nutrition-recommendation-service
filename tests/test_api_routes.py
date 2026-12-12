@@ -215,6 +215,7 @@ async def test_foods_use_id_cursor_pagination(api_db_session):
                 carbs=1,
                 protein=2,
                 fat=3,
+                high_sugar=food_id == 1,
                 total_calories=4,
                 water=5,
                 group_id=1,
@@ -231,6 +232,8 @@ async def test_foods_use_id_cursor_pagination(api_db_session):
         )
 
     assert [food.id for food in first_page.data.items] == [1, 2]
+    assert first_page.data.items[0].high_sugar is True
+    assert first_page.data.items[1].high_sugar is False
     assert first_page.data.has_more is True
     assert [food.id for food in second_page.data.items] == [3, 4]
     assert second_page.data.has_more is False

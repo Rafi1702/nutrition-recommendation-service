@@ -21,6 +21,7 @@ class FoodResponseDto(BaseModel):
     carbs: float
     protein: float
     fat: float
+    high_sugar: bool
     total_calories: int
     water: float
     group_id: int

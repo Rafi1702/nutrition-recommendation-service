@@ -28,11 +28,12 @@ def async_error_handler(
         except HTTPException:
             raise
         except Exception as exc:
+            print(f"Error in {callback.__name__}: {exc} {exc.line}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="An unexpected error occurred",
             ) from exc
-
+        
     return wrapper
 
 

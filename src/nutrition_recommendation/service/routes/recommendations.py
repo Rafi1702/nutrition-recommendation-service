@@ -196,8 +196,12 @@ async def recommend_foods(
             },
             user_allergens,
             expanded_allergens,
+            user_profile.activity
         )[0]
     ]
+
+    print(f"foods after allergen filtering: {[food.name for food in foods]}")
+
     if not foods:
         return FoodRecommendationResponseDto(
             message="Food recommendations retrieved successfully",

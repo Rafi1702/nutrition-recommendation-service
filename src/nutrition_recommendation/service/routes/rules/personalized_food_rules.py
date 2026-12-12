@@ -1,11 +1,13 @@
-from dataclasses import dataclass
+from dataclasses import Field, dataclass
 from math import sqrt
-from typing import Dict, List, Set, Tuple
+from operator import ge
+from time import time
+from typing import Annotated, Dict, List, Set, Tuple
 from collections.abc import Iterable
 
 from sqlalchemy.orm import Session
 
-from nutrition_recommendation.storage.models.food import FoodEntity
+from nutrition_recommendation.storage.models.food import AvailableTimes, FoodEntity
 from nutrition_recommendation.storage.models.user import UserProfileEntity
 from nutrition_recommendation.storage.models.allergens import AllergensEntity
 
@@ -113,6 +115,7 @@ def find_best_portions(
     )
 
 
+
 class PersonalizedFoodRulesEngine:
     def __init__(self, db: Session):
         self.db = db
@@ -130,10 +133,27 @@ class PersonalizedFoodRulesEngine:
             expanded.update(keyword.keyword.lower() for keyword in allergen.keywords)
         return expanded
 
+    def __available_times_food_preferences_by_time(local_time: time, food: FoodEntity) -> AvailableTimes:
+        """Score food based on its available time and the user's preferred time."""
+
+        hour = local_time.hour
+
+        if 5 <= hour < 10:
+            highest_available_time_preference = AvailableTimes.MORNING
+        elif 10 <= hour < 15:
+            highest_available_time_preference = AvailableTimes.AFTERNOON
+        elif 15 <= hour < 18:
+            highest_available_time_preference = AvailableTimes.EVENING
+        else:
+            highest_available_time_preference = AvailableTimes.ANYTIME
+
+        return highest_available_time_preference
+
     def evaluate_food(
         self,
         food_item: Dict,
         user_base_allergens: List[str],
+        user_activity: str,
         expanded_allergens: Set[str] | None = None,
     ) -> Tuple[bool, str]:
         all_user_allergens = (
@@ -154,5 +174,8 @@ class PersonalizedFoodRulesEngine:
         for allergen in all_user_allergens:
             if allergen in food_ingredients_text:
                 return False, f"Tidak aman: Teks komposisi menyebutkan '{allergen}'"
+
+        if user_activity.lower() == "sedentary" and "high sugar" in food_tags:
+            return False, "Tidak aman: Makanan tinggi gula untuk pengguna dengan aktivitas sedentary"
 
         return True, "Aman dikonsumsi"
