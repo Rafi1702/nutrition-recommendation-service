@@ -49,6 +49,7 @@ def cosine_similarity(
 
 def rank_foods_by_macro_similarity(
     foods: Iterable[FoodEntity],
+    # Target macronutrient is the current meal's macronutrient target based on the user's daily calorie distribution and macronutrient ratios.
     target_macros: Iterable[float],
 ) -> list[tuple[FoodEntity, float]]:
     target_macro_values = tuple(target_macros)
@@ -157,7 +158,7 @@ class PersonalizedFoodRulesEngine:
         expanded_allergens: Set[str] | None = None,
     ) -> Tuple[bool, str]:
         all_user_allergens = (
-            expanded_allergens
+            expanded_allergens  
             if expanded_allergens is not None
             else self.expand_user_allergens(user_base_allergens)
         )

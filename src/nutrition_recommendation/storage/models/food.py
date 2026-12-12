@@ -13,6 +13,9 @@ class AvailableTimes(Enum):
   ANYTIME = "anytime"
 
 
+high_sugar_groups = (5, 11)
+
+
 '''
 
 ---One to Many--- A Parent can have two or more children.
@@ -78,6 +81,37 @@ class FoodEntity(Base):
         Integer, ForeignKey("types.id"), nullable=False
   )
   type: Mapped["FoodTypeEntity"] = relationship(back_populates="foods")
+
+  def __init__(
+        self,
+        name: str,
+        carbs: float,
+        protein: float,
+        fat: float,
+        fibre: float | None,
+        high_sugar: bool,
+        total_calories: int,
+        water: float,
+        available_time: AvailableTimes,
+        group_id: int,
+        type_id: int,
+    ):
+        self.name = name
+        self.carbs = carbs
+        self.protein = protein
+        self.fat = fat
+        self.fibre = fibre
+        self.high_sugar = high_sugar
+        self.total_calories = total_calories
+        self.water = water
+        self.available_time = available_time
+        self.group_id = group_id
+        self.type_id = type_id
+    
+        
+  def is_high_sugar(self) -> bool:
+      return self.group_id in high_sugar_groups
+
 
   def __repr__(self):
       return f"<FoodEntity(id={self.id}, name={self.name}, carbs={self.carbs}, protein={self.protein}, fat={self.fat}, high_sugar={self.high_sugar}, total_calories={self.total_calories}, water={self.water}, available_time={self.available_time}, group_id={self.group_id}, type_id={self.type_id})>"
