@@ -33,7 +33,7 @@ async def get_all_allergens(
     )
 
 
-@router.get("/", response_model=AllergensPageResponseDto)
+@router.get("", response_model=AllergensPageResponseDto)
 @async_error_handler
 async def get_allergens(
     db: Session = Depends(get_db),

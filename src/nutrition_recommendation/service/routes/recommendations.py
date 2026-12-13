@@ -133,6 +133,38 @@ def _recommend_meal_foods(
     return recommendations
 
 
+def build_meal_recommendations(
+    db: Session,
+    foods: list[FoodEntity],
+    profile_id: int,
+    meal_needs: dict[str, float | None],
+    limit: int,
+) -> list[FoodPortionRecommendationDto]:
+    meal_recommendations: list[FoodPortionRecommendationDto] = []
+    for meal_name, meal_type in MEAL_TYPES:
+        target_calories = meal_needs[meal_name]
+        if target_calories is None or target_calories <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"A positive calorie target is required for {meal_name}",
+            )
+
+        target_macros = np.array(
+            macro_targets_for_calories(target_calories),
+            dtype=float,
+        )
+        consumed_macros = _today_consumed_macros(
+            db, profile_id, meal_type
+        )
+        remaining_macros = np.maximum(0.0, target_macros - consumed_macros)
+
+        meal_recommendations.extend(
+            _recommend_meal_foods(foods, remaining_macros, meal_name, limit)
+        )
+
+    return meal_recommendations
+
+
 @router.get("/recommendations", response_model=FoodRecommendationResponseDto)
 @async_error_handler
 async def recommend_foods(
@@ -195,8 +227,8 @@ async def recommend_foods(
                 )
             },
             user_allergens,
+            user_profile.activity,
             expanded_allergens,
-            user_profile.activity
         )[0]
     ]
 
@@ -211,27 +243,13 @@ async def recommend_foods(
             ),
         )
 
-    meal_recommendations: list[FoodPortionRecommendationDto] = []
-    for meal_name, meal_type in MEAL_TYPES:
-        target_calories = meal_needs[meal_name]
-        if target_calories is None or target_calories <= 0:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"A positive calorie target is required for {meal_name}",
-            )
-
-        target_macros = np.array(
-            macro_targets_for_calories(target_calories),
-            dtype=float,
-        )
-        consumed_macros = _today_consumed_macros(
-            db, user_profile.id, meal_type
-        )
-        remaining_macros = np.maximum(0.0, target_macros - consumed_macros)
-
-        meal_recommendations.extend(
-            _recommend_meal_foods(foods, remaining_macros, meal_name, limit)
-        )
+    meal_recommendations = build_meal_recommendations(
+        db,
+        foods,
+        user_profile.id,
+        meal_needs,
+        limit,
+    )
 
     return FoodRecommendationResponseDto(
         message="Food recommendations retrieved successfully",

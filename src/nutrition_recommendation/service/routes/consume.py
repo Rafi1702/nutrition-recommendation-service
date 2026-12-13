@@ -195,7 +195,7 @@ def _group_consume_logs_by_date(
     ]
 
 
-@router.get("/", response_model=ConsumeLogsResponseDto)
+@router.get("", response_model=ConsumeLogsResponseDto)
 @async_error_handler
 async def get_consume_logs(
     db: Session = Depends(get_db),
@@ -583,7 +583,7 @@ async def filter_consume_logs(
     )
 
 
-@router.post("/", response_model=ConsumeLogsResponseDto)
+@router.post("", response_model=ConsumeLogsResponseDto)
 @async_error_handler
 async def consume_foods(
     consume_request: ConsumeRequestDto,

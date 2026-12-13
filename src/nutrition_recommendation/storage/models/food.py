@@ -108,9 +108,11 @@ class FoodEntity(Base):
         self.group_id = group_id
         self.type_id = type_id
     
-        
+
+  # this method is just assumption
   def is_high_sugar(self) -> bool:
-      return self.group_id in high_sugar_groups
+      biggest_complex_composition = max(self.carbs, self.protein, self.fat)
+      return any([biggest_complex_composition == self.carbs, self.high_sugar, self.group_id in high_sugar_groups])
 
 
   def __repr__(self):

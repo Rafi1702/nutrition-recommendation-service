@@ -176,7 +176,7 @@ class PersonalizedFoodRulesEngine:
             if allergen in food_ingredients_text:
                 return False, f"Tidak aman: Teks komposisi menyebutkan '{allergen}'"
 
-        if user_activity.lower() == "sedentary" and "high sugar" in food_tags:
-            return False, "Tidak aman: Makanan tinggi gula untuk pengguna dengan aktivitas sedentary"
+        # if user_activity.lower() == "sedentary" and "high sugar" in food_tags:
+        #     return False, "Tidak aman: Makanan tinggi gula untuk pengguna dengan aktivitas sedentary"
 
         return True, "Aman dikonsumsi"
