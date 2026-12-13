@@ -13,6 +13,10 @@ from nutrition_recommendation.storage.models.allergens import AllergensEntity
 from nutrition_recommendation.storage.models.allergens_keywords import (
     AllergensKeywordsEntity,
 )
+from nutrition_recommendation.storage.models.health_problems import (
+    HealthProblemEntity,
+    HealthSeverity,
+)
 
 CONSUME_MEAL_TYPES = (MealType.BREAKFAST, MealType.LUNCH, MealType.DINNER)
 CONSUMES_PER_DATE = 10
@@ -40,6 +44,58 @@ ALLERGEN_KEYWORDS = {
     ),
     "gandum": ("gandum", "roti", "biskuit", "kerupuk mie"),
 }
+HEALTH_PROBLEM_SEEDS = (
+    (
+        "Diabetes mellitus",
+        "Batasi gula tambahan dan karbohidrat sederhana.",
+        HealthSeverity.MODERATE,
+    ),
+    (
+        "Hipertensi",
+        "Batasi natrium dan makanan tinggi garam.",
+        HealthSeverity.MODERATE,
+    ),
+    (
+        "Penyakit jantung koroner",
+        "Batasi lemak jenuh, lemak trans, dan natrium.",
+        HealthSeverity.SEVERE,
+    ),
+    (
+        "Dislipidemia",
+        "Batasi lemak jenuh dan lemak trans.",
+        HealthSeverity.MILD,
+    ),
+    (
+        "Obesitas",
+        "Batasi makanan tinggi kalori dan gula tambahan.",
+        HealthSeverity.MODERATE,
+    ),
+    (
+        "Penyakit ginjal kronis",
+        "Batasi natrium, fosfor, dan kalium sesuai kebutuhan.",
+        HealthSeverity.SEVERE,
+    ),
+    (
+        "Penyakit hati",
+        "Batasi alkohol, natrium, dan lemak jenuh.",
+        HealthSeverity.SEVERE,
+    ),
+    (
+        "Asam urat",
+        "Batasi makanan tinggi purin seperti jeroan.",
+        HealthSeverity.MODERATE,
+    ),
+    (
+        "Alergi makanan",
+        "Hindari makanan alergen sesuai diagnosis.",
+        HealthSeverity.SEVERE,
+    ),
+    (
+        "Intoleransi laktosa",
+        "Hindari atau batasi makanan mengandung laktosa.",
+        HealthSeverity.MILD,
+    ),
+)
 
 
 def _get_seed_consume_dates(today: date) -> tuple[date, ...]:
@@ -183,6 +239,43 @@ def run_seeding_allergens_keywords() -> int:
       db.close()
 
 
+def run_seeding_health_problems() -> int:
+    db = SessionLocal()
+    try:
+      seed_names = tuple(name for name, _, _ in HEALTH_PROBLEM_SEEDS)
+      existing_names = {
+          name
+          for (name,) in db.query(HealthProblemEntity.name)
+          .filter(HealthProblemEntity.name.in_(seed_names))
+          .all()
+      }
+      missing_seeds = [
+          seed for seed in HEALTH_PROBLEM_SEEDS
+          if seed[0] not in existing_names
+      ]
+      if not missing_seeds:
+          return 0
+
+      now = datetime.now(UTC)
+      db.add_all(
+          HealthProblemEntity(
+              name=name,
+              description=description,
+              severity=severity,
+              created_at=now,
+              updated_at=now,
+          )
+          for name, description, severity in missing_seeds
+      )
+      db.commit()
+      return len(missing_seeds)
+    except Exception:
+      db.rollback()
+      raise
+    finally:
+      db.close()
+
+
 def run_seeding_test_consumes() -> int:
   db = SessionLocal()
   try:
@@ -263,6 +356,7 @@ if __name__ == "__main__":
     run_seeding_master()
     run_seeding_allergens()
     run_seeding_allergens_keywords()
+    run_seeding_health_problems()
     run_seeding_test_consumes()
   except Exception as e:
     print(f"[Error]: {e}")

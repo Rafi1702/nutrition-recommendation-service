@@ -39,6 +39,10 @@ from nutrition_recommendation.storage.models import (
     MealType,
 )
 from nutrition_recommendation.storage.models.user import UserProfileEntity
+from nutrition_recommendation.storage.models.health_problems import (
+    HealthProblemEntity,
+    HealthSeverity,
+)
 from nutrition_recommendation.storage.seeders import seeds
 
 
@@ -176,6 +180,40 @@ def test_allergen_keyword_seeder_is_idempotent(api_db_session, monkeypatch):
     assert ("susu", "krim") in keywords
     assert ("kacang pohon", "biji jambu monyet") in keywords
     assert ("gandum", "roti") in keywords
+
+
+def test_health_problem_seeder_is_idempotent_and_uses_indonesian_data(
+    api_db_session, monkeypatch
+):
+    monkeypatch.setattr(seeds, "SessionLocal", api_db_session)
+
+    assert seeds.run_seeding_health_problems() == 10
+    assert seeds.run_seeding_health_problems() == 0
+
+    with api_db_session() as session:
+        problems = session.query(HealthProblemEntity).all()
+
+    assert len(problems) == 10
+    assert {problem.name for problem in problems} == {
+        name for name, _, _ in seeds.HEALTH_PROBLEM_SEEDS
+    }
+    assert all(problem.description for problem in problems)
+    assert all(
+        problem.description == description
+        for problem in problems
+        for name, description, _ in seeds.HEALTH_PROBLEM_SEEDS
+        if problem.name == name
+    )
+    assert all(
+        problem.severity == severity
+        for problem in problems
+        for name, _, severity in seeds.HEALTH_PROBLEM_SEEDS
+        if problem.name == name
+    )
+    assert all(problem.created_at == problem.updated_at for problem in problems)
+    assert HealthSeverity.MILD in {
+        problem.severity for problem in problems
+    }
 
 
 def test_allergen_rule_engine_uses_seeded_keywords(api_db_session):

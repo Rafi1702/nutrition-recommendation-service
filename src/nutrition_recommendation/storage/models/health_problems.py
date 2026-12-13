@@ -1,5 +1,5 @@
 from datetime import datetime
-import enum as Enum
+import enum
 from sqlalchemy import Enum as SQLAlchemyEnum
 from sqlalchemy import  String, Text
 
@@ -7,7 +7,7 @@ from nutrition_recommendation.storage.db import Base
 from sqlalchemy.orm import Mapped, mapped_column
 
 
-class HealthSeverity(Enum):
+class HealthSeverity(enum.Enum):
     """
     Enum representing the severity levels of health problems.
     """
