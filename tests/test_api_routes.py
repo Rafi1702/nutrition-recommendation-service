@@ -24,7 +24,6 @@ from nutrition_recommendation.service.routes import (
 )
 from nutrition_recommendation.service.routes.rules.personalized_food_rules import (
     PersonalizedFoodRulesEngine,
-    find_best_portions,
     macro_targets_for_calories,
 )
 from nutrition_recommendation.service import app, utils
@@ -33,6 +32,7 @@ from nutrition_recommendation.storage.models import (
     AccountEntity,
     AllergensEntity,
     AllergensKeywordsEntity,
+    AvailableTimes,
     ConsumeEntity,
     FoodEntity,
     FoodGroupEntity,
@@ -300,8 +300,10 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
                     protein=6,
                     fat=4,
                     fibre=2,
+                    high_sugar=False,
                     total_calories=120,
                     water=5,
+                    available_time=AvailableTimes.ANYTIME,
                     group_id=1,
                     type_id=1,
                 ),
@@ -311,8 +313,11 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
                         carbs=1,
                         protein=2,
                         fat=3,
+                        fibre=None,
+                        high_sugar=False,
                         total_calories=calories,
                         water=5,
+                        available_time=AvailableTimes.ANYTIME,
                         group_id=1,
                         type_id=1,
                     )
@@ -323,15 +328,14 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
         session.commit()
         account_id = account.id
 
-    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db:
-        result = await recommendations.recommend_foods(
-            request=request, db=db, limit=5
-        )
         user_profile = (
             db.query(UserProfileEntity)
             .filter(UserProfileEntity.account_id == account_id)
             .one()
+        )
+        result = await recommendations.recommend_foods(
+            user_profile=user_profile, db=db, limit=5
         )
         expected_needs = user_profile.get_daily_calorie_distribution()
 
@@ -382,18 +386,22 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
 def test_food_recommendations_return_top_five_scored_foods_per_meal():
     foods = [
         FoodEntity(
-            id=food_id,
             name=f"Macro match {food_id}",
             carbs=15,
             protein=6,
             fat=4,
+            fibre=None,
+            high_sugar=False,
             total_calories=120,
             water=5,
+            available_time=AvailableTimes.ANYTIME,
             group_id=1,
             type_id=1,
         )
         for food_id in range(1, 13)
     ]
+    for food_id, food in enumerate(foods, start=1):
+        food.id = food_id
 
     result = recommendations._recommend_meal_foods(
         foods,
@@ -411,6 +419,48 @@ def test_food_recommendations_return_top_five_scored_foods_per_meal():
         limit=3,
     )
     assert [item.food.id for item in limited_result] == list(range(1, 4))
+
+
+def test_rule_engine_weights_macro_similarity_with_request_time():
+    requested_at = datetime(2026, 12, 16, 8).astimezone()
+    foods = []
+    for food_id, name, macros, available_time in [
+        (1, "Macro-only match", (3, 1, 1), AvailableTimes.EVENING),
+        (2, "Morning match", (3, 0, 1), AvailableTimes.MORNING),
+        (3, "Anytime match", (3, 1, 1), AvailableTimes.ANYTIME),
+    ]:
+        food = FoodEntity(
+            name=name,
+            carbs=macros[0],
+            protein=macros[1],
+            fat=macros[2],
+            fibre=None,
+            high_sugar=False,
+            total_calories=100,
+            water=0,
+            available_time=available_time,
+            group_id=1,
+            type_id=1,
+        )
+        food.id = food_id
+        foods.append(food)
+
+    ranked = PersonalizedFoodRulesEngine.rank_foods(
+        foods,
+        target_macros=(3, 1, 1),
+        requested_at=requested_at,
+    )
+
+    assert [score.food.name for score in ranked] == [
+        "Morning match",
+        "Anytime match",
+        "Macro-only match",
+    ]
+    assert ranked[0].recommendation_score == pytest.approx(
+        0.8 * ranked[0].macro_similarity + 0.2
+    )
+    assert ranked[1].time_score == pytest.approx(0.7)
+    assert ranked[2].time_score == 0
 
 
 @pytest.mark.asyncio
@@ -433,10 +483,14 @@ async def test_food_recommendations_return_empty_lists_when_no_foods_are_availab
         session.commit()
         account_id = account.id
 
-    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db:
+        user_profile = (
+            db.query(UserProfileEntity)
+            .filter(UserProfileEntity.account_id == account_id)
+            .one()
+        )
         result = await recommendations.recommend_foods(
-            request=request, db=db, limit=5
+            user_profile=user_profile, db=db, limit=5
         )
 
     assert result.message == "Food recommendations retrieved successfully"
@@ -472,8 +526,11 @@ async def test_food_recommendations_rank_full_catalog_and_filter_allergens(
                         carbs=12,
                         protein=8,
                         fat=4,
+                        fibre=None,
+                        high_sugar=False,
                         total_calories=120,
                         water=5,
+                        available_time=AvailableTimes.ANYTIME,
                         group_id=1,
                         type_id=1,
                     )
@@ -484,8 +541,11 @@ async def test_food_recommendations_rank_full_catalog_and_filter_allergens(
                     carbs=28,
                     protein=3,
                     fat=1,
+                    fibre=None,
+                    high_sugar=False,
                     total_calories=130,
                     water=5,
+                    available_time=AvailableTimes.ANYTIME,
                     group_id=1,
                     type_id=1,
                 ),
@@ -494,8 +554,11 @@ async def test_food_recommendations_rank_full_catalog_and_filter_allergens(
                     carbs=15,
                     protein=6,
                     fat=4,
+                    fibre=None,
+                    high_sugar=False,
                     total_calories=120,
                     water=5,
+                    available_time=AvailableTimes.ANYTIME,
                     group_id=1,
                     type_id=1,
                 ),
@@ -504,10 +567,14 @@ async def test_food_recommendations_rank_full_catalog_and_filter_allergens(
         session.commit()
         account_id = account.id
 
-    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db:
+        user_profile = (
+            db.query(UserProfileEntity)
+            .filter(UserProfileEntity.account_id == account_id)
+            .one()
+        )
         result = await recommendations.recommend_foods(
-            request=request, db=db, limit=5
+            user_profile=user_profile, db=db, limit=5
         )
 
     assert "Chicken" in {item.food.name for item in result.data.items}
@@ -524,6 +591,7 @@ async def test_food_recommendations_are_filtered_by_each_users_allergens(
         allergen_user = AccountEntity(username="allergen-recommendation-user")
         unrestricted_user = AccountEntity(username="unrestricted-recommendation-user")
         milk = AllergensEntity(name="susu")
+        milk.keywords.append(AllergensKeywordsEntity(keyword="laktosa"))
         dairy_group = FoodGroupEntity(name="Susu")
         produce_group = FoodGroupEntity(name="Buah")
         session.add_all(
@@ -558,8 +626,11 @@ async def test_food_recommendations_are_filtered_by_each_users_allergens(
                     carbs=15,
                     protein=6,
                     fat=4,
+                    fibre=None,
+                    high_sugar=False,
                     total_calories=120,
                     water=5,
+                    available_time=AvailableTimes.ANYTIME,
                     group_id=dairy_group.id,
                     type_id=1,
                 ),
@@ -568,8 +639,24 @@ async def test_food_recommendations_are_filtered_by_each_users_allergens(
                     carbs=28,
                     protein=3,
                     fat=1,
+                    fibre=None,
+                    high_sugar=False,
                     total_calories=130,
                     water=5,
+                    available_time=AvailableTimes.ANYTIME,
+                    group_id=produce_group.id,
+                    type_id=1,
+                ),
+                FoodEntity(
+                    name="Laktosa option",
+                    carbs=15,
+                    protein=6,
+                    fat=4,
+                    fibre=None,
+                    high_sugar=False,
+                    total_calories=120,
+                    water=5,
+                    available_time=AvailableTimes.ANYTIME,
                     group_id=produce_group.id,
                     type_id=1,
                 ),
@@ -580,17 +667,23 @@ async def test_food_recommendations_are_filtered_by_each_users_allergens(
         unrestricted_user_id = unrestricted_user.id
 
     with api_db_session() as db:
+        allergen_user_profile = (
+            db.query(UserProfileEntity)
+            .filter(UserProfileEntity.account_id == allergen_user_id)
+            .one()
+        )
         allergen_result = await recommendations.recommend_foods(
-            request=SimpleNamespace(
-                state=SimpleNamespace(user_id=str(allergen_user_id))
-            ),
+            user_profile=allergen_user_profile,
             db=db,
             limit=5,
         )
+        unrestricted_user_profile = (
+            db.query(UserProfileEntity)
+            .filter(UserProfileEntity.account_id == unrestricted_user_id)
+            .one()
+        )
         unrestricted_result = await recommendations.recommend_foods(
-            request=SimpleNamespace(
-                state=SimpleNamespace(user_id=str(unrestricted_user_id))
-            ),
+            user_profile=unrestricted_user_profile,
             db=db,
             limit=5,
         )
@@ -603,6 +696,8 @@ async def test_food_recommendations_are_filtered_by_each_users_allergens(
     }
     assert "Neutral item" not in allergen_food_names
     assert "Neutral item" in unrestricted_food_names
+    assert "Laktosa option" not in allergen_food_names
+    assert "Laktosa option" in unrestricted_food_names
     assert "Safe option" in allergen_food_names
 
 
@@ -627,8 +722,11 @@ async def test_food_recommendations_subtract_todays_consumed_portion(
             carbs=20,
             protein=10,
             fat=5,
+            fibre=None,
+            high_sugar=False,
             total_calories=165,
             water=0,
+            available_time=AvailableTimes.ANYTIME,
             group_id=1,
             type_id=1,
         )
@@ -651,18 +749,21 @@ async def test_food_recommendations_subtract_todays_consumed_portion(
     recommend_meal_foods = recommendations._recommend_meal_foods
 
     def capture_remaining_macros(
-        foods, remaining_macros, meal_type, limit=5
+        foods, remaining_macros, meal_type, limit=5, requested_at=None
     ):
         remaining_macros_by_meal[meal_type] = tuple(remaining_macros)
-        return recommend_meal_foods(foods, remaining_macros, meal_type, limit)
+        return recommend_meal_foods(
+            foods, remaining_macros, meal_type, limit, requested_at
+        )
 
     monkeypatch.setattr(
         recommendations, "_recommend_meal_foods", capture_remaining_macros
     )
-    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db:
         await recommendations.recommend_foods(
-            request=request, db=db, limit=5
+            user_profile=db.query(UserProfileEntity).filter_by(id=profile_id).one(),
+            db=db,
+            limit=5,
         )
         user_profile = db.query(UserProfileEntity).filter_by(id=profile_id).one()
         meal_targets = user_profile.get_daily_calorie_distribution()
@@ -694,32 +795,39 @@ def test_recommender_scales_portion_to_profile_meal_need_and_ranks_by_cosine():
         account_id=1,
     )
     matching_food = FoodEntity(
-        id=1,
         name="Macro match",
         carbs=15,
         protein=6,
         fat=4,
+        fibre=None,
+        high_sugar=False,
         total_calories=120,
         water=5,
+        available_time=AvailableTimes.ANYTIME,
         group_id=1,
         type_id=1,
     )
+    matching_food.id = 1
     other_food = FoodEntity(
-        id=2,
         name="Different macros",
         carbs=1,
         protein=2,
         fat=3,
+        fibre=None,
+        high_sugar=False,
         total_calories=120,
         water=5,
+        available_time=AvailableTimes.ANYTIME,
         group_id=1,
         type_id=1,
     )
+    other_food.id = 2
 
-    result = find_best_portions(
+    result = PersonalizedFoodRulesEngine.find_best_portions(
         foods=[other_food, matching_food],
         user_profile=user_profile,
         meal_type="breakfast",
+        requested_at=datetime(2026, 12, 16, 8).astimezone(),
     )
     expected_calories = user_profile.get_daily_calorie_distribution()["breakfast"]
 

@@ -2,11 +2,12 @@ from datetime import UTC, datetime
 from typing import Literal
 
 import numpy as np
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from scipy.optimize import lsq_linear
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
+from nutrition_recommendation.service.dependencies import require_user_profile
 from nutrition_recommendation.service.dto import (
     FoodRecommendationResponseDto,
 )
@@ -21,7 +22,6 @@ from nutrition_recommendation.service.routes.rules.personalized_food_rules impor
     MAX_RECOMMENDATIONS_PER_MEAL,
     PersonalizedFoodRulesEngine,
     macro_targets_for_calories,
-    rank_foods_by_macro_similarity,
 )
 from nutrition_recommendation.service.utils import async_error_handler
 from nutrition_recommendation.storage.db import get_db
@@ -75,19 +75,24 @@ def _recommend_meal_foods(
     remaining_macros: np.ndarray,
     meal_type: MealName,
     limit: int = MAX_RECOMMENDATIONS_PER_MEAL,
+    requested_at: datetime | None = None,
 ) -> list[FoodPortionRecommendationDto]:
     if not np.any(remaining_macros > 0):
         return []
 
-    scored_foods = rank_foods_by_macro_similarity(foods, remaining_macros)
+    scored_foods = PersonalizedFoodRulesEngine.rank_foods(
+        foods,
+        remaining_macros,
+        requested_at or datetime.now().astimezone(),
+    )
     selected_foods = scored_foods[:limit]
     if not selected_foods:
         return []
 
     matrix = np.array(
         [
-            (food.carbs, food.protein, food.fat)
-            for food, _ in selected_foods
+            (score.food.carbs, score.food.protein, score.food.fat)
+            for score in selected_foods
         ],
         dtype=float,
     ).T / FOOD_NUTRIENT_REFERENCE_G
@@ -100,9 +105,8 @@ def _recommend_meal_foods(
         raise RuntimeError(f"Food portion optimization failed: {result.message}")
 
     recommendations: list[FoodPortionRecommendationDto] = []
-    for (food, similarity_score), portion_g in zip(
-        selected_foods, result.x, strict=True
-    ):
+    for score, portion_g in zip(selected_foods, result.x, strict=True):
+        food = score.food
         if portion_g <= 0.01:
             continue
         recommendations.append(
@@ -116,7 +120,7 @@ def _recommend_meal_foods(
                     / FOOD_NUTRIENT_REFERENCE_G,
                     2,
                 ),
-                similarity_score=round(similarity_score, 4),
+                similarity_score=round(score.macro_similarity, 4),
                 nutrients=FoodNutrientsDto(
                     carbs=round(food.carbs * portion_g / 100, 2),
                     protein=round(food.protein * portion_g / 100, 2),
@@ -139,6 +143,7 @@ def build_meal_recommendations(
     profile_id: int,
     meal_needs: dict[str, float | None],
     limit: int,
+    requested_at: datetime,
 ) -> list[FoodPortionRecommendationDto]:
     meal_recommendations: list[FoodPortionRecommendationDto] = []
     for meal_name, meal_type in MEAL_TYPES:
@@ -159,7 +164,13 @@ def build_meal_recommendations(
         remaining_macros = np.maximum(0.0, target_macros - consumed_macros)
 
         meal_recommendations.extend(
-            _recommend_meal_foods(foods, remaining_macros, meal_name, limit)
+            _recommend_meal_foods(
+                foods,
+                remaining_macros,
+                meal_name,
+                limit,
+                requested_at,
+            )
         )
 
     return meal_recommendations
@@ -168,7 +179,7 @@ def build_meal_recommendations(
 @router.get("/recommendations", response_model=FoodRecommendationResponseDto)
 @async_error_handler
 async def recommend_foods(
-    request: Request,
+    user_profile: UserProfileEntity = Depends(require_user_profile),
     db: Session = Depends(get_db),
     limit: int = Query(
         default=MAX_RECOMMENDATIONS_PER_MEAL,
@@ -176,18 +187,7 @@ async def recommend_foods(
         le=MAX_RECOMMENDATIONS_PER_MEAL,
     ),
 ) -> FoodRecommendationResponseDto:
-    account_id = int(request.state.user_id)
-    user_profile = (
-        db.query(UserProfileEntity)
-        .filter(UserProfileEntity.account_id == account_id)
-        .first()
-    )
-    if user_profile is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User profile not found",
-        )
-
+    account_id = user_profile.account_id
     meal_needs = user_profile.get_daily_calorie_distribution()
     if any(meal_needs[meal_name] is None for meal_name, _ in MEAL_TYPES):
         raise HTTPException(
@@ -210,30 +210,11 @@ async def recommend_foods(
     user_allergens = [
         allergen.name.lower() for allergen in user_profile.allergens
     ]
-    expanded_allergens = allergen_rules.expand_user_allergens(user_allergens)
-
-    
-    foods = [
-        food
-        for food in candidate_foods
-        if allergen_rules.evaluate_food(
-            {
-                "ingredients_text": " ".join(
-                    value
-                    for value in (
-                        food.name,
-                        food.group.name if food.group is not None else "",
-                        food.type.name if food.type is not None else "",
-                    )
-                    if value
-                )
-            },
-            user_allergens,
-            user_profile.activity,
-            expanded_allergens,
-        )[0]
-    ]
-
+    foods = allergen_rules.filter_foods(
+        candidate_foods,
+        user_allergens,
+        user_profile.activity,
+    )
 
     if not foods:
         return FoodRecommendationResponseDto(
@@ -250,6 +231,7 @@ async def recommend_foods(
         user_profile.id,
         meal_needs,
         limit,
+        datetime.now().astimezone(),
     )
 
     return FoodRecommendationResponseDto(
