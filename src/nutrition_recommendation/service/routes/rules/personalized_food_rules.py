@@ -2,12 +2,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from math import sqrt
-from typing import Dict, List, Set, Tuple
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from nutrition_recommendation.storage.models.food import AvailableTimes, FoodEntity
-from nutrition_recommendation.storage.models.user import UserProfileEntity
 from nutrition_recommendation.storage.models.allergens import AllergensEntity
 
 FOOD_NUTRIENT_REFERENCE_G = 100
@@ -29,20 +28,6 @@ def macro_targets_for_calories(
             MACRO_CALORIE_RATIOS, MACRO_CALORIES_PER_GRAM, strict=True
         )
     )
-
-
-@dataclass(frozen=True)
-class FoodPortionMatch:
-    food: FoodEntity
-    portion_g: float
-    similarity_score: float
-
-
-@dataclass(frozen=True)
-class MealPortionMatches:
-    target_calories: float
-    target_macros: tuple[float, float, float]
-    recommendations: list[FoodPortionMatch]
 
 
 @dataclass(frozen=True)
@@ -127,6 +112,8 @@ class PersonalizedFoodRulesEngine:
                 )
             )
 
+        print(f"Ranked {scored_foods} foods based on macro similarity and time score.")
+
         scored_foods.sort(
             key=lambda score: (
                 -score.recommendation_score,
@@ -136,115 +123,40 @@ class PersonalizedFoodRulesEngine:
         )
         return scored_foods
 
-    @classmethod
-    def find_best_portions(
-        cls,
-        foods: list[FoodEntity],
-        user_profile: UserProfileEntity,
-        meal_type: str,
-        requested_at: datetime,
-    ) -> MealPortionMatches:
-        """Scale foods to meal calorie needs and rank using macro and time fit."""
-        if meal_type not in MEAL_TYPES:
-            raise ValueError(f"Unsupported meal type: {meal_type}")
-
-        target_calories = user_profile.get_daily_calorie_distribution()[meal_type]
-        if target_calories is None or target_calories <= 0:
-            raise ValueError(f"A positive calorie target is required for {meal_type}")
-
-        target_macros = macro_targets_for_calories(target_calories)
-        eligible_foods = [food for food in foods if food.total_calories > 0]
-        matches = [
-            FoodPortionMatch(
-                food=score.food,
-                portion_g=(
-                    target_calories * FOOD_NUTRIENT_REFERENCE_G
-                    / score.food.total_calories
-                ),
-                similarity_score=score.macro_similarity,
-            )
-            for score in cls.rank_foods(
-                eligible_foods,
-                target_macros,
-                requested_at,
-            )
-        ]
-        return MealPortionMatches(
-            target_calories=target_calories,
-            target_macros=target_macros,
-            recommendations=matches[:MAX_RECOMMENDATIONS_PER_MEAL],
-        )
-
-    def expand_user_allergens(self, user_base_allergens: List[str]) -> Set[str]:
+    def expand_user_allergens(self, user_base_allergens: list[str]) -> set[str]:
         """Expand the user's base allergens to include related keywords from the database."""
-        allergen_names = {allergen.lower() for allergen in user_base_allergens}
+        allergen_names = {allergen.casefold() for allergen in user_base_allergens}
         expanded = set(allergen_names)
         allergens = (
             self.db.query(AllergensEntity)
-            .filter(AllergensEntity.name.in_(allergen_names))
+            .filter(func.lower(AllergensEntity.name).in_(allergen_names))
             .all()
         )
         for allergen in allergens:
-            expanded.update(keyword.keyword.lower() for keyword in allergen.keywords)
+            expanded.update(keyword.keyword.casefold() for keyword in allergen.keywords)
         return expanded
 
-    def evaluate_food(
-        self,
-        food_item: Dict,
-        user_base_allergens: List[str],
-        user_activity: str,
-        expanded_allergens: Set[str] | None = None,
-    ) -> Tuple[bool, str]:
-        all_user_allergens = (
-            expanded_allergens  
-            if expanded_allergens is not None
-            else self.expand_user_allergens(user_base_allergens)
-        )
-        
-        food_tags: Set[str] = set(food_item.get("tags", []))
-        food_ingredients_text: str = food_item.get("ingredients_text", "").lower()
-
-        # Check if any of the food tags match the user's allergens
-        direct_matches = food_tags.intersection(all_user_allergens)
-        if direct_matches:
-            return False, f"Not allowed: {list(direct_matches)}"
-
-        # Check if any of the food ingredients text contains the user's allergens
-        for allergen in all_user_allergens:
-            if allergen in food_ingredients_text:
-                return False, f"Not allowed: Ingredient text mentions '{allergen}'"
-
-        # if user_activity.lower() == "sedentary" and "high sugar" in food_tags:
-        #     return False, "Not allowed: High sugar food for sedentary users"
-
-        return True, "Allowed for consumption"
+    @staticmethod
+    def evaluate_food(food: FoodEntity, allergens: set[str]) -> bool:
+        searchable_text = " ".join(
+            value
+            for value in (
+                food.name,
+                food.group.name if food.group is not None else "",
+                food.type.name if food.type is not None else "",
+            )
+            if value
+        ).casefold()
+        return not any(allergen in searchable_text for allergen in allergens)
 
     def filter_foods(
         self,
         foods: Iterable[FoodEntity],
-        user_base_allergens: List[str],
-        user_activity: str,
+        user_base_allergens: list[str],
     ) -> list[FoodEntity]:
-        expanded_allergens = self.expand_user_allergens(user_base_allergens)
-        filtered_foods = []
-        for food in foods:
-            food_item = {
-                "ingredients_text": " ".join(
-                    value
-                    for value in (
-                        food.name,
-                        food.group.name if food.group is not None else "",
-                        food.type.name if food.type is not None else "",
-                    )
-                    if value
-                )
-            }
-            is_allowed, _ = self.evaluate_food(
-                food_item,
-                user_base_allergens,
-                user_activity,
-                expanded_allergens,
-            )
-            if is_allowed:
-                filtered_foods.append(food)
-        return filtered_foods
+        allergens = self.expand_user_allergens(user_base_allergens)
+        return [
+            food
+            for food in foods
+            if self.evaluate_food(food, allergens)
+        ]

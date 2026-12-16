@@ -218,9 +218,9 @@ def test_health_problem_seeder_is_idempotent_and_uses_indonesian_data(
 
 def test_allergen_rule_engine_uses_seeded_keywords(api_db_session):
     with api_db_session() as session:
-        allergen = AllergensEntity(name="susu")
+        allergen = AllergensEntity(name="Susu")
         allergen.keywords.append(
-            AllergensKeywordsEntity(keyword="laktosa")
+            AllergensKeywordsEntity(keyword="LAKTOSA")
         )
         session.add(allergen)
         session.commit()
@@ -337,7 +337,6 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
         result = await recommendations.recommend_foods(
             user_profile=user_profile, db=db, limit=5
         )
-        expected_needs = user_profile.get_daily_calorie_distribution()
 
     assert result.message == "Food recommendations retrieved successfully"
     assert result.data.user_id == account_id
@@ -348,39 +347,22 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
         for meal_name in ("breakfast", "lunch", "dinner")
     }
     assert all(recommendations_by_meal.values())
-    for meal_name, meal_recommendations in recommendations_by_meal.items():
-        target_calories = expected_needs[meal_name]
+    for meal_recommendations in recommendations_by_meal.values():
         assert len(meal_recommendations) <= 5
-        assert all(item.portion_g > 0 for item in meal_recommendations)
+        assert all(
+            set(item.model_dump()) == {"meal_type", "food", "similarity_score"}
+            for item in meal_recommendations
+        )
         assert [
             item.similarity_score for item in meal_recommendations
         ] == sorted(
             (item.similarity_score for item in meal_recommendations),
             reverse=True,
         )
-        assert sum(
-            item.nutrients.carbs for item in meal_recommendations
-        ) == pytest.approx(target_calories * 0.5 / 4, abs=0.1)
-        assert sum(
-            item.nutrients.protein for item in meal_recommendations
-        ) == pytest.approx(target_calories * 0.2 / 4, abs=0.1)
-        assert sum(
-            item.nutrients.fat for item in meal_recommendations
-        ) == pytest.approx(target_calories * 0.3 / 9, abs=0.1)
         matching_food = next(
             item for item in meal_recommendations if item.food.name == "Macro match"
         )
         assert matching_food.similarity_score == 1
-        assert matching_food.nutrients.fibre is not None
-        assert matching_food.nutrients.carbs == round(
-            15 * matching_food.portion_g / 100, 2
-        )
-        assert matching_food.nutrients.fibre == round(
-            2 * matching_food.portion_g / 100, 2
-        )
-        assert matching_food.nutrients.water == round(
-            5 * matching_food.portion_g / 100, 2
-        )
 
 
 def test_food_recommendations_return_top_five_scored_foods_per_meal():
@@ -590,7 +572,7 @@ async def test_food_recommendations_are_filtered_by_each_users_allergens(
     with api_db_session() as session:
         allergen_user = AccountEntity(username="allergen-recommendation-user")
         unrestricted_user = AccountEntity(username="unrestricted-recommendation-user")
-        milk = AllergensEntity(name="susu")
+        milk = AllergensEntity(name="Susu")
         milk.keywords.append(AllergensKeywordsEntity(keyword="laktosa"))
         dairy_group = FoodGroupEntity(name="Susu")
         produce_group = FoodGroupEntity(name="Buah")
@@ -783,59 +765,6 @@ async def test_food_recommendations_subtract_todays_consumed_portion(
             meal_targets["lunch"] * 0.2 / 4,
             meal_targets["lunch"] * 0.3 / 9,
         )
-    )
-
-
-def test_recommender_scales_portion_to_profile_meal_need_and_ranks_by_cosine():
-    user_profile = UserProfileEntity(
-        birth=datetime(1996, 1, 1),
-        gender="male",
-        weight=70,
-        height=175,
-        account_id=1,
-    )
-    matching_food = FoodEntity(
-        name="Macro match",
-        carbs=15,
-        protein=6,
-        fat=4,
-        fibre=None,
-        high_sugar=False,
-        total_calories=120,
-        water=5,
-        available_time=AvailableTimes.ANYTIME,
-        group_id=1,
-        type_id=1,
-    )
-    matching_food.id = 1
-    other_food = FoodEntity(
-        name="Different macros",
-        carbs=1,
-        protein=2,
-        fat=3,
-        fibre=None,
-        high_sugar=False,
-        total_calories=120,
-        water=5,
-        available_time=AvailableTimes.ANYTIME,
-        group_id=1,
-        type_id=1,
-    )
-    other_food.id = 2
-
-    result = PersonalizedFoodRulesEngine.find_best_portions(
-        foods=[other_food, matching_food],
-        user_profile=user_profile,
-        meal_type="breakfast",
-        requested_at=datetime(2026, 12, 16, 8).astimezone(),
-    )
-    expected_calories = user_profile.get_daily_calorie_distribution()["breakfast"]
-
-    assert result.target_calories == expected_calories
-    assert result.recommendations[0].food.id == matching_food.id
-    assert result.recommendations[0].similarity_score == pytest.approx(1.0)
-    assert result.recommendations[0].portion_g == pytest.approx(
-        expected_calories * 100 / matching_food.total_calories
     )
 
 

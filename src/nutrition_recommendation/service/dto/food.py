@@ -1,16 +1,8 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from .response import CursorPageDataDto, ResponseDto
-
-
-class FoodNutrientsDto(BaseModel):
-    carbs: float
-    protein: float
-    fat: float
-    fibre: float | None
-    water: float
 
 
 class FoodResponseDto(BaseModel):
@@ -36,20 +28,15 @@ class FoodListResponseDto(ResponseDto[FoodListDataDto]):
     data: FoodListDataDto
 
 
-class FoodPortionRecommendationDto(BaseModel):
+class FoodRecommendationItemDto(BaseModel):
     meal_type: Literal["breakfast", "lunch", "dinner"]
     food: FoodResponseDto
-    portion_g: float
-    estimated_calories: float
     similarity_score: float
-    nutrients: FoodNutrientsDto = Field(
-        description="Nutrient quantities in the recommended portion."
-    )
 
 
 class FoodRecommendationDataDto(BaseModel):
     user_id: int
-    items: list[FoodPortionRecommendationDto]
+    items: list[FoodRecommendationItemDto]
 
 
 class FoodRecommendationResponseDto(ResponseDto[FoodRecommendationDataDto]):

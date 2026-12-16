@@ -3,7 +3,6 @@ from typing import Literal
 
 import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from scipy.optimize import lsq_linear
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
@@ -12,9 +11,8 @@ from nutrition_recommendation.service.dto import (
     FoodRecommendationResponseDto,
 )
 from nutrition_recommendation.service.dto.food import (
-    FoodPortionRecommendationDto,
+    FoodRecommendationItemDto,
     FoodRecommendationDataDto,
-    FoodNutrientsDto,
     FoodResponseDto,
 )
 from nutrition_recommendation.service.routes.rules.personalized_food_rules import (
@@ -34,7 +32,6 @@ from nutrition_recommendation.storage.models import (
 
 router = APIRouter()
 
-MAX_PORTION_G = 1000
 MealName = Literal["breakfast", "lunch", "dinner"]
 MEAL_TYPES: tuple[tuple[MealName, MealType], ...] = (
     ("breakfast", MealType.BREAKFAST),
@@ -76,7 +73,7 @@ def _recommend_meal_foods(
     meal_type: MealName,
     limit: int = MAX_RECOMMENDATIONS_PER_MEAL,
     requested_at: datetime | None = None,
-) -> list[FoodPortionRecommendationDto]:
+) -> list[FoodRecommendationItemDto]:
     if not np.any(remaining_macros > 0):
         return []
 
@@ -86,55 +83,14 @@ def _recommend_meal_foods(
         requested_at or datetime.now().astimezone(),
     )
     selected_foods = scored_foods[:limit]
-    if not selected_foods:
-        return []
-
-    matrix = np.array(
-        [
-            (score.food.carbs, score.food.protein, score.food.fat)
-            for score in selected_foods
-        ],
-        dtype=float,
-    ).T / FOOD_NUTRIENT_REFERENCE_G
-    result = lsq_linear(
-        matrix,
-        remaining_macros,
-        bounds=(0, MAX_PORTION_G),
-    )
-    if not result.success:
-        raise RuntimeError(f"Food portion optimization failed: {result.message}")
-
-    recommendations: list[FoodPortionRecommendationDto] = []
-    for score, portion_g in zip(selected_foods, result.x, strict=True):
-        food = score.food
-        if portion_g <= 0.01:
-            continue
-        recommendations.append(
-            FoodPortionRecommendationDto(
-                meal_type=meal_type,
-                food=FoodResponseDto.model_validate(food),
-                portion_g=round(float(portion_g), 2),
-                estimated_calories=round(
-                    float(portion_g)
-                    * food.total_calories
-                    / FOOD_NUTRIENT_REFERENCE_G,
-                    2,
-                ),
-                similarity_score=round(score.macro_similarity, 4),
-                nutrients=FoodNutrientsDto(
-                    carbs=round(food.carbs * portion_g / 100, 2),
-                    protein=round(food.protein * portion_g / 100, 2),
-                    fat=round(food.fat * portion_g / 100, 2),
-                    fibre=(
-                        round(food.fibre * portion_g / 100, 2)
-                        if food.fibre is not None
-                        else None
-                    ),
-                    water=round(food.water * portion_g / 100, 2),
-                ),
-            )
+    return [
+        FoodRecommendationItemDto(
+            meal_type=meal_type,
+            food=FoodResponseDto.model_validate(score.food),
+            similarity_score=round(score.macro_similarity, 4),
         )
-    return recommendations
+        for score in selected_foods
+    ]
 
 
 def build_meal_recommendations(
@@ -144,8 +100,8 @@ def build_meal_recommendations(
     meal_needs: dict[str, float | None],
     limit: int,
     requested_at: datetime,
-) -> list[FoodPortionRecommendationDto]:
-    meal_recommendations: list[FoodPortionRecommendationDto] = []
+) -> list[FoodRecommendationItemDto]:
+    meal_recommendations: list[FoodRecommendationItemDto] = []
     for meal_name, meal_type in MEAL_TYPES:
         target_calories = meal_needs[meal_name]
         if target_calories is None or target_calories <= 0:
@@ -213,7 +169,6 @@ async def recommend_foods(
     foods = allergen_rules.filter_foods(
         candidate_foods,
         user_allergens,
-        user_profile.activity,
     )
 
     if not foods:
