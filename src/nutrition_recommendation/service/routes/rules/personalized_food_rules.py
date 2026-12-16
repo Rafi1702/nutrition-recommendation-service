@@ -53,9 +53,13 @@ def rank_foods_by_macro_similarity(
     target_macros: Iterable[float],
 ) -> list[tuple[FoodEntity, float]]:
     target_macro_values = tuple(target_macros)
-    scored_foods = []
+    scored_foods: list[tuple[FoodEntity, float]] = []
+
+    # Score each food based on its macronutrient profile's cosine similarity to the target macronutrient profile.
     for food in foods:
         food_macros = (food.carbs, food.protein, food.fat)
+
+        # Check if any of the food's macronutrient values are negative, which would be invalid for scoring.
         if any(value < 0 for value in food_macros):
             continue
         scored_foods.append(
@@ -64,6 +68,8 @@ def rank_foods_by_macro_similarity(
                 cosine_similarity(food_macros, target_macro_values),
             )
         )
+
+    # Sort foods by similarity score in descending order, and then by food ID in ascending order for tie-breaking.
     scored_foods.sort(key=lambda item: (-item[1], item[0].id or 0))
     return scored_foods
 
@@ -122,7 +128,7 @@ class PersonalizedFoodRulesEngine:
         self.db = db
 
     def expand_user_allergens(self, user_base_allergens: List[str]) -> Set[str]:
-        """Aturan 1 (Forward Chaining): Perluas alergen user berdasarkan taksonomi hierarki."""
+        """Expand the user's base allergens to include related keywords from the database."""
         allergen_names = {allergen.lower() for allergen in user_base_allergens}
         expanded = set(allergen_names)
         allergens = (
@@ -169,14 +175,14 @@ class PersonalizedFoodRulesEngine:
         # Check if any of the food tags match the user's allergens
         direct_matches = food_tags.intersection(all_user_allergens)
         if direct_matches:
-            return False, f"Tidak aman: Mengandung tag terlarang {list(direct_matches)}"
+            return False, f"Not allowed: {list(direct_matches)}"
 
         # Check if any of the food ingredients text contains the user's allergens
         for allergen in all_user_allergens:
             if allergen in food_ingredients_text:
-                return False, f"Tidak aman: Teks komposisi menyebutkan '{allergen}'"
+                return False, f"Not allowed: Ingredient text mentions '{allergen}'"
 
         # if user_activity.lower() == "sedentary" and "high sugar" in food_tags:
-        #     return False, "Tidak aman: Makanan tinggi gula untuk pengguna dengan aktivitas sedentary"
+        #     return False, "Not allowed: High sugar food for sedentary users"
 
-        return True, "Aman dikonsumsi"
+        return True, "Allowed for consumption"

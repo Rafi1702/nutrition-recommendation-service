@@ -290,9 +290,20 @@ async def test_protected_route_401_does_not_revoke_refresh_session(
 @pytest.mark.asyncio
 async def test_foods_endpoint_uses_standard_response_shape(auth_db_session, monkeypatch):
     credentials = AccountRequestDto(username="foods-user", password="test-password")
-    await auth_module.signUp(credentials, db=auth_db_session())
+    signup = await auth_module.signUp(credentials, db=auth_db_session())
     signin = await auth_module.signIn(credentials, db=auth_db_session())
     monkeypatch.setenv("ACCESS_TOKEN", "test-access-secret-that-is-at-least-32-bytes")
+    with auth_db_session() as session:
+        session.add(
+            UserProfileEntity(
+                birth=datetime(1996, 1, 1),
+                gender="male",
+                weight=70,
+                height=175,
+                account_id=signup.data.user.id,
+            )
+        )
+        session.commit()
 
     with TestClient(app) as client:
         response = client.get(
@@ -305,6 +316,57 @@ async def test_foods_endpoint_uses_standard_response_shape(auth_db_session, monk
     assert response.json()["message"] == "Foods retrieved successfully"
     assert set(response.json()) == {"message", "data"}
     assert set(response.json()["data"]) == {"items", "next_cursor", "has_more"}
+
+
+@pytest.mark.asyncio
+async def test_profile_is_required_for_protected_routes_but_can_be_created(
+    auth_db_session, monkeypatch
+):
+    credentials = AccountRequestDto(
+        username="profile-required-user", password="test-password"
+    )
+    signup = await auth_module.signUp(credentials, db=auth_db_session())
+    signin = await auth_module.signIn(credentials, db=auth_db_session())
+    monkeypatch.setenv("ACCESS_TOKEN", "test-access-secret-that-is-at-least-32-bytes")
+    headers = {"Authorization": f"Bearer {signin.data.access_token}"}
+
+    with TestClient(app) as client:
+        blocked_response = client.get("/foods", headers=headers)
+        daily_consumption_response = client.get(
+            "/user/profile/daily-total-consumption", headers=headers
+        )
+        profile_update_response = client.put(
+            "/user/profile", headers=headers, json={"weight": 75}
+        )
+        profile_response = client.get("/user/profile", headers=headers)
+        create_response = client.post(
+            "/user/profile",
+            headers=headers,
+            json={
+                "birth": "1996-01-01",
+                "gender": "male",
+                "weight": 70,
+                "height": 175,
+            },
+        )
+        foods_response = client.get("/foods", headers=headers)
+        daily_consumption_after_create = client.get(
+            "/user/profile/daily-total-consumption", headers=headers
+        )
+
+    assert blocked_response.status_code == 404
+    assert blocked_response.json() == {
+        "message": "User profile not found",
+        "data": None,
+    }
+    assert daily_consumption_response.status_code == 404
+    assert profile_update_response.status_code == 404
+    assert profile_response.status_code == 200
+    assert profile_response.json()["data"] is None
+    assert create_response.status_code == 201
+    assert create_response.json()["data"]["user_id"] == signup.data.user.id
+    assert foods_response.status_code == 200
+    assert daily_consumption_after_create.status_code == 200
 
 
 @pytest.mark.asyncio

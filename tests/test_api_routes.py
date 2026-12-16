@@ -749,11 +749,12 @@ async def test_profile_update_rejects_clearing_required_height(api_db_session):
         session.commit()
         account_id = account.id
 
-    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db, pytest.raises(HTTPException) as error:
         await profile.update_user_profile(
-            request=request,
             updated_profile=UserProfileUpdateDto(height=None),
+            user_profile=db.query(UserProfileEntity)
+            .filter(UserProfileEntity.account_id == account_id)
+            .one(),
             db=db,
         )
 
@@ -1619,11 +1620,16 @@ async def test_daily_total_consumption_aggregates_current_profile_by_meal(api_db
         session.commit()
         current_account_id = current_account.id
 
-    request = SimpleNamespace(
-        state=SimpleNamespace(user_id=str(current_account_id))
-    )
     with api_db_session() as db:
-        result = await profile.get_daily_total_consumption(request, db=db)
+        user_profile = (
+            db.query(UserProfileEntity)
+            .filter(UserProfileEntity.account_id == current_account_id)
+            .one()
+        )
+        result = await profile.get_daily_total_consumption(
+            user_profile=user_profile,
+            db=db,
+        )
 
     assert result.message == "Daily consumption retrieved successfully"
     assert result.data.user_id == current_account_id
@@ -1832,6 +1838,33 @@ async def test_create_user_profile_uses_authenticated_account_and_allergens(
 
 
 @pytest.mark.asyncio
+async def test_create_user_profile_maps_entity_validation_to_unprocessable_entity(
+    api_db_session,
+):
+    with api_db_session() as session:
+        account = AccountEntity(username="invalid-gender-profile")
+        session.add(account)
+        session.commit()
+        account_id = account.id
+
+    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
+    with api_db_session() as db, pytest.raises(HTTPException) as error:
+        await profile.create_user_profile(
+            request,
+            UserProfileCreateDto(
+                birth=date(1996, 1, 1),
+                gender="other",
+                weight=70,
+                height=175,
+            ),
+            db=db,
+        )
+
+    assert error.value.status_code == 422
+    assert error.value.detail == "gender must be one of: male, female"
+
+
+@pytest.mark.asyncio
 async def test_create_user_profile_rejects_duplicate_and_unknown_allergens(
     api_db_session,
 ):
@@ -1921,11 +1954,15 @@ async def test_profile_update_sets_clears_and_preserves_allergen_ids(api_db_sess
         account_id = account.id
         allergen_ids = [allergen.id for allergen in allergens_to_add]
 
-    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db:
+        user_profile = (
+            db.query(UserProfileEntity)
+            .filter(UserProfileEntity.account_id == account_id)
+            .one()
+        )
         await profile.update_user_profile(
-            request,
-            UserProfileUpdateDto(allergen_ids=allergen_ids[1:]),
+            updated_profile=UserProfileUpdateDto(allergen_ids=allergen_ids[1:]),
+            user_profile=user_profile,
             db=db,
         )
         current_profile = (
@@ -1938,13 +1975,13 @@ async def test_profile_update_sets_clears_and_preserves_allergen_ids(api_db_sess
         )
 
         await profile.update_user_profile(
-            request,
-            UserProfileUpdateDto(weight=75),
+            updated_profile=UserProfileUpdateDto(weight=75),
+            user_profile=user_profile,
             db=db,
         )
         result = await profile.update_user_profile(
-            request,
-            UserProfileUpdateDto(age=31),
+            updated_profile=UserProfileUpdateDto(age=31),
+            user_profile=user_profile,
             db=db,
         )
         assert {allergen.id for allergen in current_profile.allergens} == set(
@@ -1954,8 +1991,8 @@ async def test_profile_update_sets_clears_and_preserves_allergen_ids(api_db_sess
         assert result.data.birth == current_profile.birth.date()
 
         await profile.update_user_profile(
-            request,
-            UserProfileUpdateDto(allergen_ids=[]),
+            updated_profile=UserProfileUpdateDto(allergen_ids=[]),
+            user_profile=user_profile,
             db=db,
         )
         assert current_profile.allergens == []
@@ -1978,12 +2015,13 @@ async def test_profile_update_rejects_unknown_allergen_ids(api_db_session):
         session.commit()
         account_id = account.id
 
-    request = SimpleNamespace(state=SimpleNamespace(user_id=str(account_id)))
     with api_db_session() as db:
         with pytest.raises(HTTPException) as error:
             await profile.update_user_profile(
-                request,
-                UserProfileUpdateDto(allergen_ids=[999]),
+                updated_profile=UserProfileUpdateDto(allergen_ids=[999]),
+                user_profile=db.query(UserProfileEntity)
+                .filter(UserProfileEntity.account_id == account_id)
+                .one(),
                 db=db,
             )
 

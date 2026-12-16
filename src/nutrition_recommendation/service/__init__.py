@@ -1,9 +1,10 @@
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.openapi.utils import get_openapi
 
+from nutrition_recommendation.service.dependencies import require_user_profile
 from nutrition_recommendation.service.middleware.jwt_auth import JWTAuthMiddleware
 from nutrition_recommendation.service.routes import (
     allergens,
@@ -52,14 +53,30 @@ async def unexpected_exception_handler(request: Request, exc: Exception) -> JSON
 
 
 app.include_router(auth.router, prefix="/auth", tags=["Auth"])
-app.include_router(allergens.router, prefix="/allergens", tags=["Allergens"])
-app.include_router(foods.router, prefix="/foods", tags=["Foods"])
+app.include_router(
+    allergens.router,
+    prefix="/allergens",
+    tags=["Allergens"],
+    dependencies=[Depends(require_user_profile)],
+)
+app.include_router(
+    foods.router,
+    prefix="/foods",
+    tags=["Foods"],
+    dependencies=[Depends(require_user_profile)],
+)
 app.include_router(
     recommendations.router,
     prefix="/foods",
     tags=["Recommendations"],
+    dependencies=[Depends(require_user_profile)],
 )
-app.include_router(consume.router, prefix="/consume", tags=["Consume"])
+app.include_router(
+    consume.router,
+    prefix="/consume",
+    tags=["Consume"],
+    dependencies=[Depends(require_user_profile)],
+)
 app.include_router(profile.router, prefix="/user", tags=["Profile"])
 # app.include_router()
 

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import enum
-from typing import TYPE_CHECKING, Optional
-from datetime import datetime
+from datetime import date, datetime
+from typing import TYPE_CHECKING
+
 from sqlalchemy import Column, ForeignKey, Integer, String, DateTime, Table
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from nutrition_recommendation.storage.db import Base
 
 if TYPE_CHECKING:
@@ -70,6 +71,42 @@ class UserProfileEntity(Base):
         "AllergensEntity",
         secondary=user_profile_allergens,
     )
+
+    @validates("birth")
+    def validate_birth(self, key: str, value: datetime) -> datetime:
+        if value.date() > date.today():
+            raise ValueError("birth must not be in the future")
+        return value
+
+    @validates("gender")
+    def validate_gender(self, key: str, value: str) -> str:
+        try:
+            return GenderEnum(value).value
+        except ValueError as error:
+            allowed_values = ", ".join(gender.value for gender in GenderEnum)
+            raise ValueError(f"gender must be one of: {allowed_values}") from error
+
+    @validates("weight")
+    def validate_weight(self, key: str, value: int) -> int:
+        if value is None or value <= 0:
+            raise ValueError("weight must be greater than zero kilograms")
+        return value
+
+    @validates("height")
+    def validate_height(self, key: str, value: int) -> int:
+        if value is None:
+            raise ValueError("height is required")
+        if value <= 0:
+            raise ValueError("height must be greater than zero centimeters")
+        return value
+
+    @validates("activity")
+    def validate_activity(self, key: str, value: str) -> str:
+        try:
+            return ActivityLevel(value).value
+        except ValueError as error:
+            allowed_values = ", ".join(level.value for level in ActivityLevel)
+            raise ValueError(f"activity must be one of: {allowed_values}") from error
 
     def __repr__(self):
         return (

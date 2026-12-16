@@ -211,6 +211,8 @@ async def recommend_foods(
         allergen.name.lower() for allergen in user_profile.allergens
     ]
     expanded_allergens = allergen_rules.expand_user_allergens(user_allergens)
+
+    
     foods = [
         food
         for food in candidate_foods
@@ -232,7 +234,6 @@ async def recommend_foods(
         )[0]
     ]
 
-    print(f"foods after allergen filtering: {[food.name for food in foods]}")
 
     if not foods:
         return FoodRecommendationResponseDto(

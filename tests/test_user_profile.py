@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 from sqlalchemy import Integer
@@ -36,12 +36,14 @@ def test_get_bmi_rejects_nonpositive_height():
         birth=_birth_date_for_age_30(),
         gender="male",
         weight=70,
-        height=0,
+        height=175,
         account_id=1,
     )
 
-    with pytest.raises(ValueError, match="Height must be greater than zero centimeters"):
-        profile.get_bmi()
+    with pytest.raises(
+        ValueError, match="height must be greater than zero centimeters"
+    ):
+        profile.height = 0
 
 
 @pytest.mark.parametrize(
@@ -64,16 +66,14 @@ def test_get_bmr_uses_revised_harris_benedict(gender, expected_bmr):
 
 
 def test_get_bmr_rejects_unsupported_gender():
-    profile = UserProfileEntity(
-        birth=_birth_date_for_age_30(),
-        gender="other",
-        weight=70,
-        height=175,
-        account_id=1,
-    )
-
-    with pytest.raises(ValueError, match="Unsupported gender for BMR calculation"):
-        profile.get_bmr()
+    with pytest.raises(ValueError, match="gender must be one of:"):
+        UserProfileEntity(
+            birth=_birth_date_for_age_30(),
+            gender="other",
+            weight=70,
+            height=175,
+            account_id=1,
+        )
 
 
 @pytest.mark.parametrize(
@@ -113,15 +113,35 @@ def test_activity_defaults_to_sedentary():
     assert profile.to_dict()["activity"] == ActivityLevel.SEDENTARY.value
 
 
-def test_get_activity_multiplier_rejects_unsupported_activity_level():
-    profile = UserProfileEntity(
-        birth=_birth_date_for_age_30(),
-        gender="male",
-        weight=70,
-        height=175,
-        activity="unknown",
-        account_id=1,
-    )
+def test_entity_rejects_nonpositive_weight_and_future_birth():
+    with pytest.raises(ValueError, match="weight must be greater than zero kilograms"):
+        UserProfileEntity(
+            birth=_birth_date_for_age_30(),
+            gender="male",
+            weight=0,
+            height=175,
+            account_id=1,
+        )
 
-    with pytest.raises(ValueError, match="Unsupported activity level"):
-        profile.get_activity_multiplier()
+    with pytest.raises(ValueError, match="birth must not be in the future"):
+        UserProfileEntity(
+            birth=datetime.combine(
+                date.today() + timedelta(days=1), datetime.min.time()
+            ),
+            gender="male",
+            weight=70,
+            height=175,
+            account_id=1,
+        )
+
+
+def test_get_activity_multiplier_rejects_unsupported_activity_level():
+    with pytest.raises(ValueError, match="activity must be one of:"):
+        UserProfileEntity(
+            birth=_birth_date_for_age_30(),
+            gender="male",
+            weight=70,
+            height=175,
+            activity="unknown",
+            account_id=1,
+        )
