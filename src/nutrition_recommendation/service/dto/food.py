@@ -35,7 +35,6 @@ class FoodRecommendationItemDto(BaseModel):
 
 
 class FoodRecommendationDataDto(BaseModel):
-    user_id: int
     items: list[FoodRecommendationItemDto]
 
 

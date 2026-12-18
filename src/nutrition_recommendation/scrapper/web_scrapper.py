@@ -1,3 +1,4 @@
+import random
 from sqlite3 import IntegrityError
 from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.common.by import By
@@ -7,7 +8,12 @@ from selenium.common.exceptions import NoSuchElementException
 import time
 from collections.abc import Callable
 from nutrition_recommendation.storage.db import SessionLocal
-from nutrition_recommendation.storage.models.food import FoodEntity, FoodGroupEntity, FoodTypeEntity
+from nutrition_recommendation.storage.models.food import (
+    AvailableTimes,
+    FoodEntity,
+    FoodGroupEntity,
+    FoodTypeEntity,
+)
 
 DRIVER_COUNT = 3
 MAXIMUM_WAITING_TIME = 5
@@ -45,9 +51,11 @@ def insert_food_safely(name: str, carbs: float, fibre: float, protein: float, fa
                     protein=protein,
                     water=water,
                     fat=fat,
+                    high_sugar=False,
                     total_calories=energy,
                     group_id=group.id,
-                    type_id=food_type.id
+                    type_id=food_type.id,
+                    available_time=random.choice(tuple(AvailableTimes)),
                 )
                 session.add(new_food)
             

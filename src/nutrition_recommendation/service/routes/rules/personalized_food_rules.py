@@ -1,6 +1,5 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
 from math import sqrt
 
 from sqlalchemy import func
@@ -16,7 +15,12 @@ MEAL_TYPES = ("breakfast", "lunch", "dinner")
 MAX_RECOMMENDATIONS_PER_MEAL = 5
 MACRO_SCORE_WEIGHT = 0.8
 TIME_SCORE_WEIGHT = 0.2
-ANYTIME_SCORE = 0.7
+ANYTIME_SCORE = 0.5
+MEAL_AVAILABLE_TIMES = {
+    "breakfast": AvailableTimes.MORNING,
+    "lunch": AvailableTimes.AFTERNOON,
+    "dinner": AvailableTimes.EVENING,
+}
 
 
 def macro_targets_for_calories(
@@ -59,35 +63,25 @@ class PersonalizedFoodRulesEngine:
             )
         ) / (food_magnitude * target_magnitude)
 
-    @staticmethod
-    def _time_bucket(requested_at: datetime) -> AvailableTimes | None:
-        if 5 <= requested_at.hour < 10:
-            return AvailableTimes.MORNING
-        if 10 <= requested_at.hour < 15:
-            return AvailableTimes.AFTERNOON
-        if 15 <= requested_at.hour < 22:
-            return AvailableTimes.EVENING
-        return None
 
-    @classmethod
+    @staticmethod
     def time_score(
-        cls,
         food_available_time: AvailableTimes,
-        requested_at: datetime,
+        meal_type: str,
     ) -> float:
+        meal_available_time = MEAL_AVAILABLE_TIMES.get(meal_type)
+        if meal_available_time is None:
+            raise ValueError(f"Unsupported meal type: {meal_type}")
         if food_available_time == AvailableTimes.ANYTIME:
             return ANYTIME_SCORE
-        requested_bucket = cls._time_bucket(requested_at)
-        if requested_bucket is None:
-            return 0.0
-        return 1.0 if food_available_time == requested_bucket else 0.0
+        return 1.0 if food_available_time == meal_available_time else 0.0
 
     @classmethod
     def rank_foods(
         cls,
         foods: Iterable[FoodEntity],
         target_macros: Iterable[float],
-        requested_at: datetime,
+        meal_type: str,
     ) -> list[FoodRecommendationScore]:
         target_macro_values = tuple(target_macros)
         scored_foods: list[FoodRecommendationScore] = []
@@ -99,7 +93,7 @@ class PersonalizedFoodRulesEngine:
             macro_similarity = cls.cosine_similarity(
                 food_macros, target_macro_values
             )
-            time_score = cls.time_score(food.available_time, requested_at)
+            time_score = cls.time_score(food.available_time, meal_type)
             scored_foods.append(
                 FoodRecommendationScore(
                     food=food,

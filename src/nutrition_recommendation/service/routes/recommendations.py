@@ -72,7 +72,6 @@ def _recommend_meal_foods(
     remaining_macros: np.ndarray,
     meal_type: MealName,
     limit: int = MAX_RECOMMENDATIONS_PER_MEAL,
-    requested_at: datetime | None = None,
 ) -> list[FoodRecommendationItemDto]:
     if not np.any(remaining_macros > 0):
         return []
@@ -80,7 +79,7 @@ def _recommend_meal_foods(
     scored_foods = PersonalizedFoodRulesEngine.rank_foods(
         foods,
         remaining_macros,
-        requested_at or datetime.now().astimezone(),
+        meal_type,
     )
     selected_foods = scored_foods[:limit]
     return [
@@ -99,7 +98,6 @@ def build_meal_recommendations(
     profile_id: int,
     meal_needs: dict[str, float | None],
     limit: int,
-    requested_at: datetime,
 ) -> list[FoodRecommendationItemDto]:
     meal_recommendations: list[FoodRecommendationItemDto] = []
     for meal_name, meal_type in MEAL_TYPES:
@@ -125,7 +123,6 @@ def build_meal_recommendations(
                 remaining_macros,
                 meal_name,
                 limit,
-                requested_at,
             )
         )
 
@@ -186,7 +183,6 @@ async def recommend_foods(
         user_profile.id,
         meal_needs,
         limit,
-        datetime.now().astimezone(),
     )
 
     return FoodRecommendationResponseDto(

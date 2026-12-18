@@ -295,11 +295,50 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
         session.add_all(
             [
                 FoodEntity(
-                    name="Macro match",
+                    name="Morning food",
                     carbs=15,
                     protein=6,
                     fat=4,
-                    fibre=2,
+                    fibre=None,
+                    high_sugar=False,
+                    total_calories=120,
+                    water=5,
+                    available_time=AvailableTimes.MORNING,
+                    group_id=1,
+                    type_id=1,
+                ),
+                FoodEntity(
+                    name="Afternoon food",
+                    carbs=15,
+                    protein=6,
+                    fat=4,
+                    fibre=None,
+                    high_sugar=False,
+                    total_calories=120,
+                    water=5,
+                    available_time=AvailableTimes.AFTERNOON,
+                    group_id=1,
+                    type_id=1,
+                ),
+                FoodEntity(
+                    name="Evening food",
+                    carbs=15,
+                    protein=6,
+                    fat=4,
+                    fibre=None,
+                    high_sugar=False,
+                    total_calories=120,
+                    water=5,
+                    available_time=AvailableTimes.EVENING,
+                    group_id=1,
+                    type_id=1,
+                ),
+                FoodEntity(
+                    name="Anytime food",
+                    carbs=15,
+                    protein=6,
+                    fat=4,
+                    fibre=None,
                     high_sugar=False,
                     total_calories=120,
                     water=5,
@@ -307,22 +346,6 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
                     group_id=1,
                     type_id=1,
                 ),
-                *[
-                    FoodEntity(
-                        name=f"Food {calories}",
-                        carbs=1,
-                        protein=2,
-                        fat=3,
-                        fibre=None,
-                        high_sugar=False,
-                        total_calories=calories,
-                        water=5,
-                        available_time=AvailableTimes.ANYTIME,
-                        group_id=1,
-                        type_id=1,
-                    )
-                    for calories in (100, 200, 300, 400, 500)
-                ],
             ]
         )
         session.commit()
@@ -335,11 +358,11 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
             .one()
         )
         result = await recommendations.recommend_foods(
-            user_profile=user_profile, db=db, limit=5
+            user_profile=user_profile, db=db, limit=2
         )
 
     assert result.message == "Food recommendations retrieved successfully"
-    assert result.data.user_id == account_id
+    assert result.data.user_id == 1
     recommendations_by_meal = {
         meal_name: [
             item for item in result.data.items if item.meal_type == meal_name
@@ -347,8 +370,16 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
         for meal_name in ("breakfast", "lunch", "dinner")
     }
     assert all(recommendations_by_meal.values())
-    for meal_recommendations in recommendations_by_meal.values():
+    expected_foods_by_meal = {
+        "breakfast": ["Morning food", "Anytime food"],
+        "lunch": ["Afternoon food", "Anytime food"],
+        "dinner": ["Evening food", "Anytime food"],
+    }
+    for meal_name, meal_recommendations in recommendations_by_meal.items():
         assert len(meal_recommendations) <= 5
+        assert [item.food.name for item in meal_recommendations] == (
+            expected_foods_by_meal[meal_name]
+        )
         assert all(
             set(item.model_dump()) == {"meal_type", "food", "similarity_score"}
             for item in meal_recommendations
@@ -359,10 +390,7 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
             (item.similarity_score for item in meal_recommendations),
             reverse=True,
         )
-        matching_food = next(
-            item for item in meal_recommendations if item.food.name == "Macro match"
-        )
-        assert matching_food.similarity_score == 1
+        assert all(item.similarity_score == 1 for item in meal_recommendations)
 
 
 def test_food_recommendations_return_top_five_scored_foods_per_meal():
@@ -403,13 +431,13 @@ def test_food_recommendations_return_top_five_scored_foods_per_meal():
     assert [item.food.id for item in limited_result] == list(range(1, 4))
 
 
-def test_rule_engine_weights_macro_similarity_with_request_time():
-    requested_at = datetime(2026, 12, 16, 8).astimezone()
+def test_rule_engine_weights_macro_similarity_with_meal_time():
     foods = []
     for food_id, name, macros, available_time in [
-        (1, "Macro-only match", (3, 1, 1), AvailableTimes.EVENING),
+        (1, "Evening match", (3, 1, 1), AvailableTimes.EVENING),
         (2, "Morning match", (3, 0, 1), AvailableTimes.MORNING),
         (3, "Anytime match", (3, 1, 1), AvailableTimes.ANYTIME),
+        (4, "Afternoon match", (3, 1, 1), AvailableTimes.AFTERNOON),
     ]:
         food = FoodEntity(
             name=name,
@@ -427,22 +455,26 @@ def test_rule_engine_weights_macro_similarity_with_request_time():
         food.id = food_id
         foods.append(food)
 
-    ranked = PersonalizedFoodRulesEngine.rank_foods(
+    breakfast_ranked = PersonalizedFoodRulesEngine.rank_foods(
         foods,
         target_macros=(3, 1, 1),
-        requested_at=requested_at,
+        meal_type="breakfast",
+    )
+    lunch_ranked = PersonalizedFoodRulesEngine.rank_foods(
+        foods,
+        target_macros=(3, 1, 1),
+        meal_type="lunch",
     )
 
-    assert [score.food.name for score in ranked] == [
-        "Morning match",
-        "Anytime match",
-        "Macro-only match",
-    ]
-    assert ranked[0].recommendation_score == pytest.approx(
-        0.8 * ranked[0].macro_similarity + 0.2
+    assert breakfast_ranked[0].food.name == "Morning match"
+    assert lunch_ranked[0].food.name == "Afternoon match"
+    assert breakfast_ranked[1].food.name == "Anytime match"
+    assert lunch_ranked[1].food.name == "Anytime match"
+    assert breakfast_ranked[0].recommendation_score == pytest.approx(
+        0.8 * breakfast_ranked[0].macro_similarity + 0.2
     )
-    assert ranked[1].time_score == pytest.approx(0.7)
-    assert ranked[2].time_score == 0
+    assert breakfast_ranked[1].time_score == pytest.approx(0.5)
+    assert lunch_ranked[1].time_score == pytest.approx(0.5)
 
 
 @pytest.mark.asyncio
@@ -730,13 +762,9 @@ async def test_food_recommendations_subtract_todays_consumed_portion(
     remaining_macros_by_meal: dict[str, tuple[float, float, float]] = {}
     recommend_meal_foods = recommendations._recommend_meal_foods
 
-    def capture_remaining_macros(
-        foods, remaining_macros, meal_type, limit=5, requested_at=None
-    ):
+    def capture_remaining_macros(foods, remaining_macros, meal_type, limit=5):
         remaining_macros_by_meal[meal_type] = tuple(remaining_macros)
-        return recommend_meal_foods(
-            foods, remaining_macros, meal_type, limit, requested_at
-        )
+        return recommend_meal_foods(foods, remaining_macros, meal_type, limit)
 
     monkeypatch.setattr(
         recommendations, "_recommend_meal_foods", capture_remaining_macros
@@ -2070,6 +2098,45 @@ def test_meal_type_enum_values():
     assert [meal_type.value for meal_type in MealType] == [1, 2, 3]
 
 
+def test_food_available_time_seeder_assigns_every_food(monkeypatch, api_db_session):
+    monkeypatch.setattr(seeds, "SessionLocal", api_db_session)
+    expected_times = iter(AvailableTimes)
+    monkeypatch.setattr(
+        seeds.random,
+        "choice",
+        lambda available_times: next(expected_times),
+    )
+
+    with api_db_session() as session:
+        session.add_all(
+            FoodEntity(
+                name=f"Seeded food {index}",
+                carbs=1,
+                protein=2,
+                fat=3,
+                fibre=None,
+                high_sugar=False,
+                total_calories=4,
+                water=5,
+                available_time=AvailableTimes.ANYTIME,
+                group_id=1,
+                type_id=1,
+            )
+            for index in range(len(AvailableTimes))
+        )
+        session.commit()
+
+    assert seeds.run_seeding_food_available_times() == len(AvailableTimes)
+
+    with api_db_session() as session:
+        seeded_times = [
+            food.available_time
+            for food in session.query(FoodEntity).order_by(FoodEntity.id).all()
+        ]
+
+    assert seeded_times == list(AvailableTimes)
+
+
 def test_consume_seeder_randomizes_foods_and_is_idempotent(monkeypatch):
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
@@ -2107,8 +2174,11 @@ def test_consume_seeder_randomizes_foods_and_is_idempotent(monkeypatch):
                 carbs=1,
                 protein=2,
                 fat=3,
+                fibre=None,
+                high_sugar=False,
                 total_calories=4,
                 water=5,
+                available_time=AvailableTimes.ANYTIME,
                 group_id=1,
                 type_id=1,
             )

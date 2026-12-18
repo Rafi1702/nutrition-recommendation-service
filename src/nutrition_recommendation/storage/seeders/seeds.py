@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from nutrition_recommendation.storage.db import Base, SessionLocal, engine
 from nutrition_recommendation.storage.models.consume import ConsumeEntity, MealType
 from nutrition_recommendation.storage.models.food import (
+    AvailableTimes,
     FoodEntity,
     FoodGroupEntity,
     FoodTypeEntity,
@@ -276,6 +277,26 @@ def run_seeding_health_problems() -> int:
       db.close()
 
 
+def run_seeding_food_available_times() -> int:
+    db = SessionLocal()
+    try:
+      foods = db.query(FoodEntity).all()
+      if not foods:
+          return 0
+
+      available_times = tuple(AvailableTimes)
+      for food in foods:
+          food.available_time = random.choice(available_times)
+
+      db.commit()
+      return len(foods)
+    except Exception:
+      db.rollback()
+      raise
+    finally:
+      db.close()
+
+
 def run_seeding_test_consumes() -> int:
   db = SessionLocal()
   try:
@@ -357,6 +378,7 @@ if __name__ == "__main__":
     run_seeding_allergens()
     run_seeding_allergens_keywords()
     run_seeding_health_problems()
+    run_seeding_food_available_times()
     run_seeding_test_consumes()
   except Exception as e:
     print(f"[Error]: {e}")

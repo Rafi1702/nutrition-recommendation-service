@@ -13,7 +13,6 @@ from nutrition_recommendation.storage.models import FoodEntity
 router = APIRouter()
 
 
-@router.get("", response_model=FoodListResponseDto)
 @router.get("/", response_model=FoodListResponseDto, include_in_schema=False)
 @async_error_handler
 async def get_foods(
