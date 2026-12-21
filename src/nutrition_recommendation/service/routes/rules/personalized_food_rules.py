@@ -1,12 +1,22 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
-from math import sqrt
 
+import numpy as np
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from nutrition_recommendation.storage.models.food import AvailableTimes, FoodEntity
+from nutrition_recommendation.storage.models.food import (
+    AvailableTimes,
+    FoodEntity,
+)
 from nutrition_recommendation.storage.models.allergens import AllergensEntity
+
+
+@dataclass(frozen=True)
+class PlateConsumption:
+    food_group: Iterable[str]
+    weight: float
+
 
 FOOD_NUTRIENT_REFERENCE_G = 100
 MACRO_CALORIE_RATIOS = (0.5, 0.2, 0.3)
@@ -16,6 +26,14 @@ MAX_RECOMMENDATIONS_PER_MEAL = 5
 MACRO_SCORE_WEIGHT = 0.8
 TIME_SCORE_WEIGHT = 0.2
 ANYTIME_SCORE = 0.5
+PLATE_CONSUMPTION_WEIGHT = (
+    PlateConsumption(["Serealia, Umbi"], 0.33),
+    PlateConsumption(
+        ["Daging", "Telur", "Ikan", "Kacang-Kacangan", "Ikan/Kerang/Udang"], 0.17
+    ),
+    PlateConsumption(["Sayur"], 0.33),
+    PlateConsumption(["Buah"], 0.17),
+)
 MEAL_AVAILABLE_TIMES = {
     "breakfast": AvailableTimes.MORNING,
     "lunch": AvailableTimes.AFTERNOON,
@@ -41,31 +59,39 @@ class FoodRecommendationScore:
     time_score: float
     recommendation_score: float
 
-class PersonalizedFoodRulesEngine:
-    def __init__(self, db: Session):
-        self.db = db
 
-    @staticmethod
+class PersonalizedFoodRulesEngine:
+    db: Session
+    scored_foods: list[FoodRecommendationScore] = []
+
+    def __init__(self, db: Session):
+        type(self).db = db
+        type(self).scored_foods = []
+
+    @classmethod
     def cosine_similarity(
+        cls,
         food_macros: Iterable[float],
         target_macros: Iterable[float],
     ) -> float:
         food_macro_values = tuple(food_macros)
         target_macro_values = tuple(target_macros)
-        food_magnitude = sqrt(sum(value**2 for value in food_macro_values))
-        target_magnitude = sqrt(sum(value**2 for value in target_macro_values))
+        if len(food_macro_values) != len(target_macro_values):
+            raise ValueError("Food and target macro vectors must have the same length")
+
+        food_vector = np.asarray(food_macro_values, dtype=float)
+        target_vector = np.asarray(target_macro_values, dtype=float)
+        food_magnitude = float(np.linalg.norm(food_vector))
+        target_magnitude = float(np.linalg.norm(target_vector))
         if food_magnitude == 0 or target_magnitude == 0:
             return 0.0
-        return sum(
-            food_value * target_value
-            for food_value, target_value in zip(
-                food_macro_values, target_macro_values, strict=True
-            )
-        ) / (food_magnitude * target_magnitude)
+        return float(
+            np.dot(food_vector, target_vector) / (food_magnitude * target_magnitude)
+        )
 
-
-    @staticmethod
+    @classmethod
     def time_score(
+        cls,
         food_available_time: AvailableTimes,
         meal_type: str,
     ) -> float:
@@ -84,17 +110,16 @@ class PersonalizedFoodRulesEngine:
         meal_type: str,
     ) -> list[FoodRecommendationScore]:
         target_macro_values = tuple(target_macros)
-        scored_foods: list[FoodRecommendationScore] = []
+        cls.scored_foods = []
+
         for food in foods:
             food_macros = (food.carbs, food.protein, food.fat)
             if any(value < 0 for value in food_macros):
                 continue
 
-            macro_similarity = cls.cosine_similarity(
-                food_macros, target_macro_values
-            )
+            macro_similarity = cls.cosine_similarity(food_macros, target_macro_values)
             time_score = cls.time_score(food.available_time, meal_type)
-            scored_foods.append(
+            cls.scored_foods.append(
                 FoodRecommendationScore(
                     food=food,
                     macro_similarity=macro_similarity,
@@ -106,23 +131,38 @@ class PersonalizedFoodRulesEngine:
                 )
             )
 
-        print(f"Ranked {scored_foods} foods based on macro similarity and time score.")
-
-        scored_foods.sort(
+        cls.scored_foods.sort(
             key=lambda score: (
                 -score.recommendation_score,
                 -score.macro_similarity,
                 score.food.id or 0,
             )
         )
+        return cls.scored_foods
+
+    @classmethod
+    def pick_food_based_on_plate_consumption(
+        cls,
+        foods: Iterable[FoodEntity],
+        target_macros: Iterable[float],
+        meal_type: str,
+    ) -> list[FoodRecommendationScore]:
+        """Rank foods for the selected meal."""
+        scored_foods = cls.rank_foods(foods, target_macros, meal_type)
+
+        food_recommendations: list[FoodRecommendationScore] = []
+
+        for food in scored_foods:
+            pass
         return scored_foods
 
-    def expand_user_allergens(self, user_base_allergens: list[str]) -> set[str]:
+    @classmethod
+    def expand_user_allergens(cls, user_base_allergens: list[str]) -> set[str]:
         """Expand the user's base allergens to include related keywords from the database."""
         allergen_names = {allergen.casefold() for allergen in user_base_allergens}
         expanded = set(allergen_names)
         allergens = (
-            self.db.query(AllergensEntity)
+            cls.db.query(AllergensEntity)
             .filter(func.lower(AllergensEntity.name).in_(allergen_names))
             .all()
         )
@@ -130,8 +170,8 @@ class PersonalizedFoodRulesEngine:
             expanded.update(keyword.keyword.casefold() for keyword in allergen.keywords)
         return expanded
 
-    @staticmethod
-    def evaluate_food(food: FoodEntity, allergens: set[str]) -> bool:
+    @classmethod
+    def evaluate_food(cls, food: FoodEntity, allergens: set[str]) -> bool:
         searchable_text = " ".join(
             value
             for value in (
@@ -143,14 +183,11 @@ class PersonalizedFoodRulesEngine:
         ).casefold()
         return not any(allergen in searchable_text for allergen in allergens)
 
+    @classmethod
     def filter_foods(
-        self,
+        cls,
         foods: Iterable[FoodEntity],
         user_base_allergens: list[str],
     ) -> list[FoodEntity]:
-        allergens = self.expand_user_allergens(user_base_allergens)
-        return [
-            food
-            for food in foods
-            if self.evaluate_food(food, allergens)
-        ]
+        allergens = cls.expand_user_allergens(user_base_allergens)
+        return [food for food in foods if cls.evaluate_food(food, allergens)]

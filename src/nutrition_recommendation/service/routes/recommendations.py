@@ -60,10 +60,13 @@ def _today_consumed_macros(
     macros = np.zeros(3, dtype=float)
     for consume in consumes:
         scale = consume.portion_g / FOOD_NUTRIENT_REFERENCE_G
-        macros += np.array(
-            (consume.food.carbs, consume.food.protein, consume.food.fat),
-            dtype=float,
-        ) * scale
+        macros += (
+            np.array(
+                (consume.food.carbs, consume.food.protein, consume.food.fat),
+                dtype=float,
+            )
+            * scale
+        )
     return macros
 
 
@@ -72,15 +75,20 @@ def _recommend_meal_foods(
     remaining_macros: np.ndarray,
     meal_type: MealName,
     limit: int = MAX_RECOMMENDATIONS_PER_MEAL,
+    personalizedFoodRulesEngine: PersonalizedFoodRulesEngine | None = None,
 ) -> list[FoodRecommendationItemDto]:
+    if personalizedFoodRulesEngine is None:
+        raise ValueError("PersonalizedFoodRulesEngine instance is required")
+
     if not np.any(remaining_macros > 0):
         return []
 
-    scored_foods = PersonalizedFoodRulesEngine.rank_foods(
+    scored_foods = personalizedFoodRulesEngine.pick_food_based_on_plate_consumption(
         foods,
         remaining_macros,
         meal_type,
     )
+
     selected_foods = scored_foods[:limit]
     return [
         FoodRecommendationItemDto(
@@ -94,6 +102,7 @@ def _recommend_meal_foods(
 
 def build_meal_recommendations(
     db: Session,
+    personalizedFoodRulesEngine: PersonalizedFoodRulesEngine,
     foods: list[FoodEntity],
     profile_id: int,
     meal_needs: dict[str, float | None],
@@ -112,9 +121,7 @@ def build_meal_recommendations(
             macro_targets_for_calories(target_calories),
             dtype=float,
         )
-        consumed_macros = _today_consumed_macros(
-            db, profile_id, meal_type
-        )
+        consumed_macros = _today_consumed_macros(db, profile_id, meal_type)
         remaining_macros = np.maximum(0.0, target_macros - consumed_macros)
 
         meal_recommendations.extend(
@@ -123,6 +130,7 @@ def build_meal_recommendations(
                 remaining_macros,
                 meal_name,
                 limit,
+                personalizedFoodRulesEngine=personalizedFoodRulesEngine,
             )
         )
 
@@ -159,11 +167,9 @@ async def recommend_foods(
         .all()
     )
 
-    allergen_rules = PersonalizedFoodRulesEngine(db)
-    user_allergens = [
-        allergen.name.lower() for allergen in user_profile.allergens
-    ]
-    foods = allergen_rules.filter_foods(
+    rules = PersonalizedFoodRulesEngine(db)
+    user_allergens = [allergen.name.lower() for allergen in user_profile.allergens]
+    foods = rules.filter_foods(
         candidate_foods,
         user_allergens,
     )
@@ -179,6 +185,7 @@ async def recommend_foods(
 
     meal_recommendations = build_meal_recommendations(
         db,
+        rules,
         foods,
         user_profile.id,
         meal_needs,

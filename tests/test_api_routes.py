@@ -477,6 +477,34 @@ def test_rule_engine_weights_macro_similarity_with_meal_time():
     assert lunch_ranked[1].time_score == pytest.approx(0.5)
 
 
+def test_cosine_similarity_numpy():
+    similarity = PersonalizedFoodRulesEngine.cosine_similarity(
+        (1, 0, 1),
+        (1, 0, 1),
+    )
+    assert similarity == pytest.approx(1.0)
+
+    orthogonal = PersonalizedFoodRulesEngine.cosine_similarity(
+        (1, 0, 0),
+        (0, 1, 0),
+    )
+    assert orthogonal == pytest.approx(0.0)
+
+    zero = PersonalizedFoodRulesEngine.cosine_similarity(
+        (0, 0, 0),
+        (1, 1, 1),
+    )
+    assert zero == pytest.approx(0.0)
+
+
+def test_cosine_similarity_rejects_mismatched_lengths():
+    with pytest.raises(
+        ValueError,
+        match="same length",
+    ):
+        PersonalizedFoodRulesEngine.cosine_similarity((1, 2), (1,))
+
+
 @pytest.mark.asyncio
 async def test_food_recommendations_return_empty_lists_when_no_foods_are_available(
     api_db_session,
