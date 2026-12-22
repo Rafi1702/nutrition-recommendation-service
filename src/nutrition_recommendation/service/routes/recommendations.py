@@ -148,7 +148,6 @@ async def recommend_foods(
         le=MAX_RECOMMENDATIONS_PER_MEAL,
     ),
 ) -> FoodRecommendationResponseDto:
-    account_id = user_profile.account_id
     meal_needs = user_profile.get_daily_calorie_distribution()
     if any(meal_needs[meal_name] is None for meal_name, _ in MEAL_TYPES):
         raise HTTPException(
@@ -178,8 +177,9 @@ async def recommend_foods(
         return FoodRecommendationResponseDto(
             message="Food recommendations retrieved successfully",
             data=FoodRecommendationDataDto(
-                user_id=account_id,
-                items=[],
+                breakfast=[],
+                lunch=[],
+                dinner=[],
             ),
         )
 
@@ -192,10 +192,19 @@ async def recommend_foods(
         limit,
     )
 
+    grouped_recommendations = {
+        "breakfast": [],
+        "lunch": [],
+        "dinner": [],
+    }
+    for recommendation in meal_recommendations:
+        grouped_recommendations[recommendation.meal_type].append(recommendation)
+
     return FoodRecommendationResponseDto(
         message="Food recommendations retrieved successfully",
         data=FoodRecommendationDataDto(
-            user_id=account_id,
-            items=meal_recommendations,
+            breakfast=grouped_recommendations["breakfast"],
+            lunch=grouped_recommendations["lunch"],
+            dinner=grouped_recommendations["dinner"],
         ),
     )

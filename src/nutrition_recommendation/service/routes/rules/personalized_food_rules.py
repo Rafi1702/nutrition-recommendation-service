@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from nutrition_recommendation.storage.models.food import (
     AvailableTimes,
     FoodEntity,
+    FoodGroupEntity,
 )
 from nutrition_recommendation.storage.models.allergens import AllergensEntity
 
@@ -135,7 +136,7 @@ class PersonalizedFoodRulesEngine:
             key=lambda score: (
                 -score.recommendation_score,
                 -score.macro_similarity,
-                score.food.id or 0,
+                score.food.group_id,
             )
         )
         return cls.scored_foods
@@ -150,10 +151,14 @@ class PersonalizedFoodRulesEngine:
         """Rank foods for the selected meal."""
         scored_foods = cls.rank_foods(foods, target_macros, meal_type)
 
-        food_recommendations: list[FoodRecommendationScore] = []
+        # sort_by_group = sorted(scored_foods, key=lambda score: score.food.group_id)
 
-        for food in scored_foods:
-            pass
+        # food_groups = cls.db.query(FoodGroupEntity).all()
+
+        # food_recommendations: list[FoodRecommendationScore] = tuple()
+
+        # for food in scored_foods:
+        #     pass
         return scored_foods
 
     @classmethod

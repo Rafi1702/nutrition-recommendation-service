@@ -35,7 +35,9 @@ class FoodRecommendationItemDto(BaseModel):
 
 
 class FoodRecommendationDataDto(BaseModel):
-    items: list[FoodRecommendationItemDto]
+    breakfast: list[FoodRecommendationItemDto]
+    lunch: list[FoodRecommendationItemDto]
+    dinner: list[FoodRecommendationItemDto]
 
 
 class FoodRecommendationResponseDto(ResponseDto[FoodRecommendationDataDto]):

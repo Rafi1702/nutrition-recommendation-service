@@ -362,12 +362,10 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
         )
 
     assert result.message == "Food recommendations retrieved successfully"
-    assert result.data.user_id == 1
     recommendations_by_meal = {
-        meal_name: [
-            item for item in result.data.items if item.meal_type == meal_name
-        ]
-        for meal_name in ("breakfast", "lunch", "dinner")
+        "breakfast": result.data.breakfast,
+        "lunch": result.data.lunch,
+        "dinner": result.data.dinner,
     }
     assert all(recommendations_by_meal.values())
     expected_foods_by_meal = {
@@ -536,8 +534,9 @@ async def test_food_recommendations_return_empty_lists_when_no_foods_are_availab
         )
 
     assert result.message == "Food recommendations retrieved successfully"
-    assert result.data.user_id == account_id
-    assert result.data.items == []
+    assert result.data.breakfast == []
+    assert result.data.lunch == []
+    assert result.data.dinner == []
     assert not hasattr(result.data, "next_cursor")
     assert not hasattr(result.data, "has_more")
 
@@ -619,8 +618,17 @@ async def test_food_recommendations_rank_full_catalog_and_filter_allergens(
             user_profile=user_profile, db=db, limit=5
         )
 
-    assert "Chicken" in {item.food.name for item in result.data.items}
-    assert all(not item.food.name.startswith("Milk") for item in result.data.items)
+    recommendation_items = [
+        item
+        for meal_items in (
+            result.data.breakfast,
+            result.data.lunch,
+            result.data.dinner,
+        )
+        for item in meal_items
+    ]
+    assert "Chicken" in {item.food.name for item in recommendation_items}
+    assert all(not item.food.name.startswith("Milk") for item in recommendation_items)
     assert not hasattr(result.data, "next_cursor")
     assert not hasattr(result.data, "has_more")
 
@@ -731,10 +739,22 @@ async def test_food_recommendations_are_filtered_by_each_users_allergens(
         )
 
     allergen_food_names = {
-        item.food.name for item in allergen_result.data.items
+        item.food.name
+        for meal_items in (
+            allergen_result.data.breakfast,
+            allergen_result.data.lunch,
+            allergen_result.data.dinner,
+        )
+        for item in meal_items
     }
     unrestricted_food_names = {
-        item.food.name for item in unrestricted_result.data.items
+        item.food.name
+        for meal_items in (
+            unrestricted_result.data.breakfast,
+            unrestricted_result.data.lunch,
+            unrestricted_result.data.dinner,
+        )
+        for item in meal_items
     }
     assert "Neutral item" not in allergen_food_names
     assert "Neutral item" in unrestricted_food_names
