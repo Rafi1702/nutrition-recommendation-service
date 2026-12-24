@@ -1,9 +1,18 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from enum import Enum
+from typing import Literal
 
 import numpy as np
-from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, func
+from sqlalchemy.orm import Session, joinedload
+
+from nutrition_recommendation.service.dto.food import (
+    FoodRecommendationItemDto,
+    FoodResponseDto,
+)
+from nutrition_recommendation.storage.models.consume import ConsumeEntity, MealType
 
 from nutrition_recommendation.storage.models.food import (
     AvailableTimes,
@@ -13,11 +22,24 @@ from nutrition_recommendation.storage.models.food import (
 from nutrition_recommendation.storage.models.allergens import AllergensEntity
 
 
-@dataclass(frozen=True)
-class PlateConsumption:
-    food_group: Iterable[str]
-    weight: float
+class FoodGroupGrouping(Enum):
+    VEGETABLE = 0.2
+    FRUIT = 0.2
+    SIDE_DISH = 0.3
+    MAIN_DISH = 0.3
 
+
+FOOD_GROUPS: dict[FoodGroupGrouping, list[str]] = {
+    FoodGroupGrouping.VEGETABLE: ["Sayur"],
+    FoodGroupGrouping.FRUIT: ["Buah"],
+    FoodGroupGrouping.SIDE_DISH: ["Serelia", "Umbi Berpati"],
+    FoodGroupGrouping.MAIN_DISH: [
+        "Daging",
+        "Ikan/Kerang/Udang dll",
+        "Telur",
+        "Kacang-kacangan",
+    ],
+}
 
 FOOD_NUTRIENT_REFERENCE_G = 100
 MACRO_CALORIE_RATIOS = (0.5, 0.2, 0.3)
@@ -27,19 +49,18 @@ MAX_RECOMMENDATIONS_PER_MEAL = 5
 MACRO_SCORE_WEIGHT = 0.8
 TIME_SCORE_WEIGHT = 0.2
 ANYTIME_SCORE = 0.5
-PLATE_CONSUMPTION_WEIGHT = (
-    PlateConsumption(["Serealia, Umbi"], 0.33),
-    PlateConsumption(
-        ["Daging", "Telur", "Ikan", "Kacang-Kacangan", "Ikan/Kerang/Udang"], 0.17
-    ),
-    PlateConsumption(["Sayur"], 0.33),
-    PlateConsumption(["Buah"], 0.17),
-)
 MEAL_AVAILABLE_TIMES = {
     "breakfast": AvailableTimes.MORNING,
     "lunch": AvailableTimes.AFTERNOON,
     "dinner": AvailableTimes.EVENING,
 }
+
+MealName = Literal["breakfast", "lunch", "dinner"]
+MEAL_TYPES: tuple[tuple[MealName, MealType], ...] = (
+    ("breakfast", MealType.BREAKFAST),
+    ("lunch", MealType.LUNCH),
+    ("dinner", MealType.DINNER),
+)
 
 
 def macro_targets_for_calories(
@@ -62,12 +83,17 @@ class FoodRecommendationScore:
 
 
 class PersonalizedFoodRulesEngine:
-    db: Session
+    db: Session | None = None
     scored_foods: list[FoodRecommendationScore] = []
 
-    def __init__(self, db: Session):
-        type(self).db = db
+    def __init__(self, db: Session | None):
+        if db is not None:
+            type(self).db = db
         type(self).scored_foods = []
+
+    @classmethod
+    def eucledian_distance():
+        pass
 
     @classmethod
     def cosine_similarity(
@@ -150,15 +176,6 @@ class PersonalizedFoodRulesEngine:
     ) -> list[FoodRecommendationScore]:
         """Rank foods for the selected meal."""
         scored_foods = cls.rank_foods(foods, target_macros, meal_type)
-
-        # sort_by_group = sorted(scored_foods, key=lambda score: score.food.group_id)
-
-        # food_groups = cls.db.query(FoodGroupEntity).all()
-
-        # food_recommendations: list[FoodRecommendationScore] = tuple()
-
-        # for food in scored_foods:
-        #     pass
         return scored_foods
 
     @classmethod
@@ -191,8 +208,113 @@ class PersonalizedFoodRulesEngine:
     @classmethod
     def filter_foods(
         cls,
-        foods: Iterable[FoodEntity],
-        user_base_allergens: list[str],
+        foods: Iterable[FoodEntity] | list[str],
+        user_base_allergens: list[str] | None = None,
     ) -> list[FoodEntity]:
+        if user_base_allergens is None:
+            user_base_allergens = foods if isinstance(foods, list) else []
+            foods = (
+                cls.db.query(FoodEntity)
+                .options(
+                    joinedload(FoodEntity.group),
+                    joinedload(FoodEntity.type),
+                )
+                .filter(
+                    FoodEntity.total_calories > 0,
+                    and_(FoodEntity.group_id >= 1, FoodEntity.group_id <= 8),
+                )
+                .order_by(FoodEntity.group_id)
+                .all()
+            )
+
         allergens = cls.expand_user_allergens(user_base_allergens)
         return [food for food in foods if cls.evaluate_food(food, allergens)]
+
+    @classmethod
+    def today_consumed_macros(
+        cls,
+        profile_id: int,
+        meal_type: MealType,
+    ) -> np.ndarray:
+        today = datetime.now(UTC).date().isoformat()
+        consumes = (
+            cls.db.query(ConsumeEntity)
+            .options(joinedload(ConsumeEntity.food))
+            .filter(
+                ConsumeEntity.user_id == profile_id,
+                ConsumeEntity.meal_type == meal_type,
+                func.date(ConsumeEntity.consumed_at) == today,
+            )
+            .all()
+        )
+
+        macros = np.zeros(3, dtype=float)
+        for consume in consumes:
+            scale = consume.portion_g / FOOD_NUTRIENT_REFERENCE_G
+            macros += (
+                np.array(
+                    (consume.food.carbs, consume.food.protein, consume.food.fat),
+                    dtype=float,
+                )
+                * scale
+            )
+        return macros
+
+    @classmethod
+    def recommend_meal_foods(
+        cls,
+        foods: list[FoodEntity],
+        remaining_macros: np.ndarray,
+        meal_type: MealName,
+        limit: int = MAX_RECOMMENDATIONS_PER_MEAL,
+    ) -> list[FoodRecommendationItemDto]:
+        if not np.any(remaining_macros > 0):
+            return []
+
+        selected_foods = cls.pick_food_based_on_plate_consumption(
+            foods,
+            remaining_macros,
+            meal_type,
+        )[:limit]
+        return [
+            FoodRecommendationItemDto(
+                meal_type=meal_type,
+                food=FoodResponseDto.model_validate(score.food),
+                similarity_score=round(score.macro_similarity, 4),
+            )
+            for score in selected_foods
+        ]
+
+    @classmethod
+    def build_meal_recommendations(
+        cls,
+        foods: list[FoodEntity],
+        profile_id: int,
+        meal_needs: dict[str, float | None],
+        limit: int,
+    ) -> list[FoodRecommendationItemDto]:
+        meal_recommendations: list[FoodRecommendationItemDto] = []
+
+        for meal_name, meal_type in MEAL_TYPES:
+            target_calories = meal_needs[meal_name]
+            if target_calories is None or target_calories <= 0:
+                raise ValueError(
+                    f"A positive calorie target is required for {meal_name}"
+                )
+
+            target_macros = np.array(
+                macro_targets_for_calories(target_calories),
+                dtype=float,
+            )
+            consumed_macros = cls.today_consumed_macros(profile_id, meal_type)
+            remaining_macros = np.maximum(0.0, target_macros - consumed_macros)
+            meal_recommendations.extend(
+                cls.recommend_meal_foods(
+                    foods,
+                    remaining_macros,
+                    meal_name,
+                    limit,
+                )
+            )
+
+        return meal_recommendations

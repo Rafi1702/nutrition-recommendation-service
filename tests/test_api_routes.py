@@ -411,7 +411,7 @@ def test_food_recommendations_return_top_five_scored_foods_per_meal():
     for food_id, food in enumerate(foods, start=1):
         food.id = food_id
 
-    result = recommendations._recommend_meal_foods(
+    result = PersonalizedFoodRulesEngine.recommend_meal_foods(
         foods,
         np.array(macro_targets_for_calories(1200)),
         "breakfast",
@@ -420,7 +420,7 @@ def test_food_recommendations_return_top_five_scored_foods_per_meal():
     assert len(result) == 5
     assert [item.food.id for item in result] == list(range(1, 6))
     assert all(item.meal_type == "breakfast" for item in result)
-    limited_result = recommendations._recommend_meal_foods(
+    limited_result = PersonalizedFoodRulesEngine.recommend_meal_foods(
         foods,
         np.array(macro_targets_for_calories(1200)),
         "breakfast",
@@ -808,14 +808,16 @@ async def test_food_recommendations_subtract_todays_consumed_portion(
         profile_id = user_profile.id
 
     remaining_macros_by_meal: dict[str, tuple[float, float, float]] = {}
-    recommend_meal_foods = recommendations._recommend_meal_foods
+    recommend_meal_foods = PersonalizedFoodRulesEngine.recommend_meal_foods
 
-    def capture_remaining_macros(foods, remaining_macros, meal_type, limit=5):
+    def capture_remaining_macros(cls, foods, remaining_macros, meal_type, limit=5):
         remaining_macros_by_meal[meal_type] = tuple(remaining_macros)
         return recommend_meal_foods(foods, remaining_macros, meal_type, limit)
 
     monkeypatch.setattr(
-        recommendations, "_recommend_meal_foods", capture_remaining_macros
+        PersonalizedFoodRulesEngine,
+        "recommend_meal_foods",
+        classmethod(capture_remaining_macros),
     )
     with api_db_session() as db:
         await recommendations.recommend_foods(
