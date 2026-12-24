@@ -17,26 +17,6 @@ from nutrition_recommendation.storage.models.food import (
 )
 from nutrition_recommendation.storage.models.allergens import AllergensEntity
 
-
-class FoodGroupGrouping(Enum):
-    VEGETABLE = 0.2
-    FRUIT = 0.2
-    SIDE_DISH = 0.3
-    MAIN_DISH = 0.3
-
-
-FOOD_GROUPS: dict[FoodGroupGrouping, list[str]] = {
-    FoodGroupGrouping.VEGETABLE: ["Sayur"],
-    FoodGroupGrouping.FRUIT: ["Buah"],
-    FoodGroupGrouping.SIDE_DISH: ["Serelia", "Umbi Berpati"],
-    FoodGroupGrouping.MAIN_DISH: [
-        "Daging",
-        "Ikan/Kerang/Udang dll",
-        "Telur",
-        "Kacang-kacangan",
-    ],
-}
-
 FOOD_NUTRIENT_REFERENCE_G = 100
 MACRO_CALORIE_RATIOS = (0.5, 0.2, 0.3)
 MACRO_CALORIES_PER_GRAM = (4, 4, 9)
@@ -208,9 +188,7 @@ class PersonalizedFoodRulesEngine:
         ).casefold()
 
         matched_allergens = (
-            allergen
-            for allergen in allergens
-            if allergen in food_description
+            allergen for allergen in allergens if allergen in food_description
         )
         return next(matched_allergens, None) is None
 
