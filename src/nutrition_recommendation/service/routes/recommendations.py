@@ -7,6 +7,8 @@ from nutrition_recommendation.service.dto import (
 )
 from nutrition_recommendation.service.dto.food import (
     FoodRecommendationDataDto,
+    FoodRecommendationItemDto,
+    FoodResponseDto,
 )
 from nutrition_recommendation.service.routes.rules.personalized_food_rules import (
     MAX_RECOMMENDATIONS_PER_MEAL,
@@ -67,13 +69,24 @@ async def recommend_foods(
             detail=str(error),
         ) from error
 
+    #
+    # Expectations
+    # {breakfast: {breakfast: {
+    #  main_dish: [], vegies: [], fruits: [], side_dish: []}}
+
     grouped_recommendations = {
         "breakfast": [],
         "lunch": [],
         "dinner": [],
     }
     for recommendation in meal_recommendations:
-        grouped_recommendations[recommendation.meal_type].append(recommendation)
+        grouped_recommendations[recommendation.meal_type].append(
+            FoodRecommendationItemDto(
+                meal_type=recommendation.meal_type,
+                food=FoodResponseDto.model_validate(recommendation.food),
+                similarity_score=recommendation.similarity_score,
+            )
+        )
 
     return FoodRecommendationResponseDto(
         message="Food recommendations retrieved successfully",

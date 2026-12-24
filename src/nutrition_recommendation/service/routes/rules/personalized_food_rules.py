@@ -8,10 +8,6 @@ import numpy as np
 from sqlalchemy import and_, func
 from sqlalchemy.orm import Session, joinedload
 
-from nutrition_recommendation.service.dto.food import (
-    FoodRecommendationItemDto,
-    FoodResponseDto,
-)
 from nutrition_recommendation.storage.models.consume import ConsumeEntity, MealType
 
 from nutrition_recommendation.storage.models.food import (
@@ -80,6 +76,13 @@ class FoodRecommendationScore:
     macro_similarity: float
     time_score: float
     recommendation_score: float
+
+
+@dataclass(frozen=True)
+class PersonalizedFoodRecommendation:
+    meal_type: MealName
+    food: FoodEntity
+    similarity_score: float
 
 
 class PersonalizedFoodRulesEngine:
@@ -194,40 +197,43 @@ class PersonalizedFoodRulesEngine:
 
     @classmethod
     def evaluate_food(cls, food: FoodEntity, allergens: set[str]) -> bool:
-        searchable_text = " ".join(
-            value
-            for value in (
-                food.name,
-                food.group.name if food.group is not None else "",
-                food.type.name if food.type is not None else "",
-            )
-            if value
+        """Check whether any expanded allergen appears in the food description."""
+        food_description_fields = (
+            food.name,
+            food.group.name if food.group is not None else "",
+            food.type.name if food.type is not None else "",
+        )
+        food_description = " ".join(
+            field for field in food_description_fields if field
         ).casefold()
-        return not any(allergen in searchable_text for allergen in allergens)
+
+        matched_allergens = (
+            allergen
+            for allergen in allergens
+            if allergen in food_description
+        )
+        return next(matched_allergens, None) is None
 
     @classmethod
     def filter_foods(
         cls,
-        foods: Iterable[FoodEntity] | list[str],
         user_base_allergens: list[str] | None = None,
     ) -> list[FoodEntity]:
-        if user_base_allergens is None:
-            user_base_allergens = foods if isinstance(foods, list) else []
-            foods = (
-                cls.db.query(FoodEntity)
-                .options(
-                    joinedload(FoodEntity.group),
-                    joinedload(FoodEntity.type),
-                )
-                .filter(
-                    FoodEntity.total_calories > 0,
-                    and_(FoodEntity.group_id >= 1, FoodEntity.group_id <= 8),
-                )
-                .order_by(FoodEntity.group_id)
-                .all()
+        foods = (
+            cls.db.query(FoodEntity)
+            .options(
+                joinedload(FoodEntity.group),
+                joinedload(FoodEntity.type),
             )
+            .filter(
+                FoodEntity.total_calories > 0,
+                and_(FoodEntity.group_id >= 1, FoodEntity.group_id <= 8),
+            )
+            .order_by(FoodEntity.group_id)
+            .all()
+        )
 
-        allergens = cls.expand_user_allergens(user_base_allergens)
+        allergens = cls.expand_user_allergens(user_base_allergens or [])
         return [food for food in foods if cls.evaluate_food(food, allergens)]
 
     @classmethod
@@ -267,7 +273,7 @@ class PersonalizedFoodRulesEngine:
         remaining_macros: np.ndarray,
         meal_type: MealName,
         limit: int = MAX_RECOMMENDATIONS_PER_MEAL,
-    ) -> list[FoodRecommendationItemDto]:
+    ) -> list[PersonalizedFoodRecommendation]:
         if not np.any(remaining_macros > 0):
             return []
 
@@ -277,9 +283,9 @@ class PersonalizedFoodRulesEngine:
             meal_type,
         )[:limit]
         return [
-            FoodRecommendationItemDto(
+            PersonalizedFoodRecommendation(
                 meal_type=meal_type,
-                food=FoodResponseDto.model_validate(score.food),
+                food=score.food,
                 similarity_score=round(score.macro_similarity, 4),
             )
             for score in selected_foods
@@ -292,8 +298,8 @@ class PersonalizedFoodRulesEngine:
         profile_id: int,
         meal_needs: dict[str, float | None],
         limit: int,
-    ) -> list[FoodRecommendationItemDto]:
-        meal_recommendations: list[FoodRecommendationItemDto] = []
+    ) -> list[PersonalizedFoodRecommendation]:
+        meal_recommendations: list[PersonalizedFoodRecommendation] = []
 
         for meal_name, meal_type in MEAL_TYPES:
             target_calories = meal_needs[meal_name]
