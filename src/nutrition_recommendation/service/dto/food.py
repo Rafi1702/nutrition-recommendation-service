@@ -18,6 +18,22 @@ class FoodResponseDto(BaseModel):
     water: float
     group_id: int
     type_id: int
+    food_group: str = ""
+
+
+class FoodRecommendationFoodDto(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    carbs: float
+    protein: float
+    fat: float
+    high_sugar: bool
+    total_calories: int
+    water: float
+    group_id: int
+    type_id: int
 
 
 class FoodListDataDto(CursorPageDataDto[FoodResponseDto]):
@@ -30,8 +46,9 @@ class FoodListResponseDto(ResponseDto[FoodListDataDto]):
 
 class FoodRecommendationItemDto(BaseModel):
     meal_type: Literal["breakfast", "lunch", "dinner"]
-    food: FoodResponseDto
+    food: FoodRecommendationFoodDto
     similarity_score: float
+    food_group: str = ""
 
 
 class FoodRecommendationDataDto(BaseModel):
