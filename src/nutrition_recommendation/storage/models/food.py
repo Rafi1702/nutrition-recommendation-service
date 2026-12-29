@@ -114,6 +114,9 @@ class FoodEntity(Base):
       biggest_complex_composition = max(self.carbs, self.protein, self.fat)
       return any([biggest_complex_composition == self.carbs, self.high_sugar, self.group_id in high_sugar_groups])
 
+  @property
+  def food_group(self) -> str:
+      return self.group.name if self.group is not None else ""
 
   def __repr__(self):
       return f"<FoodEntity(id={self.id}, name={self.name}, carbs={self.carbs}, protein={self.protein}, fat={self.fat}, high_sugar={self.high_sugar}, total_calories={self.total_calories}, water={self.water}, available_time={self.available_time}, group_id={self.group_id}, type_id={self.type_id})>"
