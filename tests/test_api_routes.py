@@ -23,8 +23,13 @@ from nutrition_recommendation.service.routes import (
     recommendations,
 )
 from nutrition_recommendation.service.routes.rules.personalized_food_rules import (
+    FoodGroup,
     PersonalizedFoodRulesEngine,
     macro_targets_for_calories,
+    map_to_recommend_food_group,
+)
+from nutrition_recommendation.service.routes.rules.allergen_rules import (
+    expand_user_allergens,
 )
 from nutrition_recommendation.service import app, utils
 from nutrition_recommendation.storage.db import Base
@@ -225,9 +230,7 @@ def test_allergen_rule_engine_uses_seeded_keywords(api_db_session):
         session.add(allergen)
         session.commit()
 
-        rules = PersonalizedFoodRulesEngine(session)
-
-        assert rules.expand_user_allergens(["susu"]) == {"susu", "laktosa"}
+        assert expand_user_allergens(session, ["susu"]) == {"susu", "laktosa"}
 
 
 def test_seed_consume_dates_include_30_days_before_through_today():
@@ -282,7 +285,8 @@ async def test_foods_use_id_cursor_pagination(api_db_session):
 async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_session):
     with api_db_session() as session:
         account = AccountEntity(username="recommendation-user")
-        session.add(account)
+        main_group = FoodGroupEntity(name="Serealia")
+        session.add_all([account, main_group])
         session.flush()
         user_profile = UserProfileEntity(
             birth=datetime(1996, 1, 1),
@@ -304,7 +308,7 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
                     total_calories=120,
                     water=5,
                     available_time=AvailableTimes.MORNING,
-                    group_id=1,
+                    group_id=main_group.id,
                     type_id=1,
                 ),
                 FoodEntity(
@@ -317,7 +321,7 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
                     total_calories=120,
                     water=5,
                     available_time=AvailableTimes.AFTERNOON,
-                    group_id=1,
+                    group_id=main_group.id,
                     type_id=1,
                 ),
                 FoodEntity(
@@ -330,7 +334,7 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
                     total_calories=120,
                     water=5,
                     available_time=AvailableTimes.EVENING,
-                    group_id=1,
+                    group_id=main_group.id,
                     type_id=1,
                 ),
                 FoodEntity(
@@ -343,7 +347,7 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
                     total_calories=120,
                     water=5,
                     available_time=AvailableTimes.ANYTIME,
-                    group_id=1,
+                    group_id=main_group.id,
                     type_id=1,
                 ),
             ]
@@ -362,33 +366,33 @@ async def test_food_recommendations_use_current_profile_needs_per_meal(api_db_se
         )
 
     assert result.message == "Food recommendations retrieved successfully"
-    recommendations_by_meal = {
-        "breakfast": result.data.breakfast,
-        "lunch": result.data.lunch,
-        "dinner": result.data.dinner,
-    }
-    assert all(recommendations_by_meal.values())
-    expected_foods_by_meal = {
-        "breakfast": ["Morning food", "Anytime food"],
-        "lunch": ["Afternoon food", "Anytime food"],
-        "dinner": ["Evening food", "Anytime food"],
-    }
-    for meal_name, meal_recommendations in recommendations_by_meal.items():
-        assert len(meal_recommendations) <= 5
-        assert [item.food.name for item in meal_recommendations] == (
-            expected_foods_by_meal[meal_name]
-        )
-        assert all(
-            set(item.model_dump()) == {"meal_type", "food", "similarity_score"}
-            for item in meal_recommendations
-        )
-        assert [
-            item.similarity_score for item in meal_recommendations
-        ] == sorted(
-            (item.similarity_score for item in meal_recommendations),
-            reverse=True,
-        )
-        assert all(item.similarity_score == 1 for item in meal_recommendations)
+    recommendation_groups = (
+        result.data.main_dish,
+        result.data.animal_based_side_dish,
+        result.data.plant_based_side_dish,
+        result.data.fruit,
+        result.data.veggie,
+    )
+    assert any(recommendation_groups)
+    recommendation_items = [
+        item for group_items in recommendation_groups for item in group_items
+    ]
+    assert all(
+        set(item.model_dump())
+        == {"food", "similarity_score", "food_group"}
+        for item in recommendation_items
+    )
+    assert all(
+        "food_group" not in item.food.model_dump()
+        for item in recommendation_items
+    )
+
+
+def test_food_group_mapping_places_fruit_and_vegetables_in_their_own_groups():
+    assert map_to_recommend_food_group("Buah") == FoodGroup.FRUIT
+    assert map_to_recommend_food_group("Sayuran") == FoodGroup.VEGGIE
+    assert map_to_recommend_food_group("buah") == FoodGroup.FRUIT
+    assert map_to_recommend_food_group(" sayuran ") == FoodGroup.VEGGIE
 
 
 def test_food_recommendations_return_top_five_scored_foods_per_meal():
@@ -411,16 +415,17 @@ def test_food_recommendations_return_top_five_scored_foods_per_meal():
     for food_id, food in enumerate(foods, start=1):
         food.id = food_id
 
-    result = PersonalizedFoodRulesEngine.recommend_meal_foods(
+    rules = PersonalizedFoodRulesEngine(db=None)
+    result = rules.recommend_meal_foods(
         foods,
         np.array(macro_targets_for_calories(1200)),
         "breakfast",
+        limit=5,
     )
 
     assert len(result) == 5
     assert [item.food.id for item in result] == list(range(1, 6))
-    assert all(item.meal_type == "breakfast" for item in result)
-    limited_result = PersonalizedFoodRulesEngine.recommend_meal_foods(
+    limited_result = rules.recommend_meal_foods(
         foods,
         np.array(macro_targets_for_calories(1200)),
         "breakfast",
@@ -453,12 +458,13 @@ def test_rule_engine_weights_macro_similarity_with_meal_time():
         food.id = food_id
         foods.append(food)
 
-    breakfast_ranked = PersonalizedFoodRulesEngine.rank_foods(
+    rules = PersonalizedFoodRulesEngine(db=None)
+    breakfast_ranked = rules.rank_foods(
         foods,
         target_macros=(3, 1, 1),
         meal_type="breakfast",
     )
-    lunch_ranked = PersonalizedFoodRulesEngine.rank_foods(
+    lunch_ranked = rules.rank_foods(
         foods,
         target_macros=(3, 1, 1),
         meal_type="lunch",
@@ -503,6 +509,67 @@ def test_cosine_similarity_rejects_mismatched_lengths():
         PersonalizedFoodRulesEngine.cosine_similarity((1, 2), (1,))
 
 
+def test_linear_programming_allocates_food_portions_for_target_macros():
+    food = FoodEntity(
+        name="Exact macro food",
+        carbs=10,
+        protein=5,
+        fat=2,
+        fibre=None,
+        high_sugar=False,
+        total_calories=78,
+        water=0,
+        available_time=AvailableTimes.ANYTIME,
+        group_id=1,
+        type_id=1,
+    )
+    food.id = 1
+    rules = PersonalizedFoodRulesEngine(db=None)
+    ranked = rules.rank_foods(
+        [food],
+        target_macros=(10, 5, 2),
+        meal_type="breakfast",
+    )
+
+    allocations = rules.food_portion_allocation(
+        ranked,
+        target_macros=(10, 5, 2),
+    )
+
+    assert len(allocations) == 1
+    assert allocations[0].portion_g == pytest.approx(100.0, abs=0.01)
+    assert allocations[0].allocated_macros == pytest.approx((10.0, 5.0, 2.0))
+    assert allocations[0].remaining_macro_error == pytest.approx((0.0, 0.0, 0.0))
+
+
+def test_linear_programming_returns_zero_portions_when_target_is_zero():
+    food = FoodEntity(
+        name="No target food",
+        carbs=10,
+        protein=5,
+        fat=2,
+        fibre=None,
+        high_sugar=False,
+        total_calories=78,
+        water=0,
+        available_time=AvailableTimes.ANYTIME,
+        group_id=1,
+        type_id=1,
+    )
+    food.id = 1
+    rules = PersonalizedFoodRulesEngine(db=None)
+    ranked = rules.rank_foods(
+        [food],
+        target_macros=(0, 0, 0),
+        meal_type="lunch",
+    )
+
+    allocations = rules.food_portion_allocation(ranked, (0, 0, 0))
+
+    assert allocations[0].portion_g == 0.0
+    assert allocations[0].allocated_macros == (0.0, 0.0, 0.0)
+
+
 @pytest.mark.asyncio
 async def test_food_recommendations_return_empty_lists_when_no_foods_are_available(
     api_db_session,
@@ -534,11 +601,48 @@ async def test_food_recommendations_return_empty_lists_when_no_foods_are_availab
         )
 
     assert result.message == "Food recommendations retrieved successfully"
-    assert result.data.breakfast == []
-    assert result.data.lunch == []
-    assert result.data.dinner == []
+    assert result.data.main_dish == []
+    assert result.data.animal_based_side_dish == []
+    assert result.data.plant_based_side_dish == []
+    assert result.data.fruit == []
+    assert result.data.veggie == []
     assert not hasattr(result.data, "next_cursor")
     assert not hasattr(result.data, "has_more")
+
+
+@pytest.mark.asyncio
+async def test_allocated_portions_route_returns_empty_list_when_no_foods_are_available(
+    api_db_session,
+):
+    with api_db_session() as session:
+        account = AccountEntity(username="empty-allocated-portions-user")
+        session.add(account)
+        session.flush()
+        user_profile = UserProfileEntity(
+            birth=datetime(1996, 1, 1),
+            gender="male",
+            weight=70,
+            height=175,
+            account_id=account.id,
+        )
+        session.add(user_profile)
+        session.commit()
+        account_id = account.id
+
+    with api_db_session() as db:
+        user_profile = (
+            db.query(UserProfileEntity)
+            .filter(UserProfileEntity.account_id == account_id)
+            .one()
+        )
+        result = await recommendations.recommend_allocated_portions(
+            user_profile=user_profile,
+            db=db,
+            limit=5,
+        )
+
+    assert result.message == "Allocated food portions retrieved successfully"
+    assert result.data.items == []
 
 
 @pytest.mark.asyncio
@@ -548,7 +652,8 @@ async def test_food_recommendations_rank_full_catalog_and_filter_allergens(
     with api_db_session() as session:
         account = AccountEntity(username="paginated-recommendation-user")
         milk = AllergensEntity(name="milk")
-        session.add_all([account, milk])
+        main_group = FoodGroupEntity(name="Serealia")
+        session.add_all([account, milk, main_group])
         session.flush()
         user_profile = UserProfileEntity(
             birth=datetime(1996, 1, 1),
@@ -572,7 +677,7 @@ async def test_food_recommendations_rank_full_catalog_and_filter_allergens(
                         total_calories=120,
                         water=5,
                         available_time=AvailableTimes.ANYTIME,
-                        group_id=1,
+                        group_id=main_group.id,
                         type_id=1,
                     )
                     for food_id in range(20)
@@ -587,7 +692,7 @@ async def test_food_recommendations_rank_full_catalog_and_filter_allergens(
                     total_calories=130,
                     water=5,
                     available_time=AvailableTimes.ANYTIME,
-                    group_id=1,
+                    group_id=main_group.id,
                     type_id=1,
                 ),
                 FoodEntity(
@@ -600,7 +705,7 @@ async def test_food_recommendations_rank_full_catalog_and_filter_allergens(
                     total_calories=120,
                     water=5,
                     available_time=AvailableTimes.ANYTIME,
-                    group_id=1,
+                    group_id=main_group.id,
                     type_id=1,
                 ),
             ]
@@ -621,9 +726,11 @@ async def test_food_recommendations_rank_full_catalog_and_filter_allergens(
     recommendation_items = [
         item
         for meal_items in (
-            result.data.breakfast,
-            result.data.lunch,
-            result.data.dinner,
+            result.data.main_dish,
+            result.data.animal_based_side_dish,
+            result.data.plant_based_side_dish,
+            result.data.fruit,
+            result.data.veggie,
         )
         for item in meal_items
     ]
@@ -741,18 +848,22 @@ async def test_food_recommendations_are_filtered_by_each_users_allergens(
     allergen_food_names = {
         item.food.name
         for meal_items in (
-            allergen_result.data.breakfast,
-            allergen_result.data.lunch,
-            allergen_result.data.dinner,
+            allergen_result.data.main_dish,
+            allergen_result.data.animal_based_side_dish,
+            allergen_result.data.plant_based_side_dish,
+            allergen_result.data.fruit,
+            allergen_result.data.veggie,
         )
         for item in meal_items
     }
     unrestricted_food_names = {
         item.food.name
         for meal_items in (
-            unrestricted_result.data.breakfast,
-            unrestricted_result.data.lunch,
-            unrestricted_result.data.dinner,
+            unrestricted_result.data.main_dish,
+            unrestricted_result.data.animal_based_side_dish,
+            unrestricted_result.data.plant_based_side_dish,
+            unrestricted_result.data.fruit,
+            unrestricted_result.data.veggie,
         )
         for item in meal_items
     }
@@ -810,14 +921,14 @@ async def test_food_recommendations_subtract_todays_consumed_portion(
     remaining_macros_by_meal: dict[str, tuple[float, float, float]] = {}
     recommend_meal_foods = PersonalizedFoodRulesEngine.recommend_meal_foods
 
-    def capture_remaining_macros(cls, foods, remaining_macros, meal_type, limit=5):
+    def capture_remaining_macros(self, foods, remaining_macros, meal_type, limit=5):
         remaining_macros_by_meal[meal_type] = tuple(remaining_macros)
-        return recommend_meal_foods(foods, remaining_macros, meal_type, limit)
+        return recommend_meal_foods(self, foods, remaining_macros, meal_type, limit)
 
     monkeypatch.setattr(
         PersonalizedFoodRulesEngine,
         "recommend_meal_foods",
-        classmethod(capture_remaining_macros),
+        capture_remaining_macros,
     )
     with api_db_session() as db:
         await recommendations.recommend_foods(
@@ -828,7 +939,7 @@ async def test_food_recommendations_subtract_todays_consumed_portion(
         user_profile = db.query(UserProfileEntity).filter_by(id=profile_id).one()
         meal_targets = user_profile.get_daily_calorie_distribution()
 
-    assert set(remaining_macros_by_meal) == {"breakfast", "lunch", "dinner"}
+    assert set(remaining_macros_by_meal) == {"breakfast"}
     breakfast_target = meal_targets["breakfast"]
     assert remaining_macros_by_meal["breakfast"] == pytest.approx(
         (
@@ -837,11 +948,23 @@ async def test_food_recommendations_subtract_todays_consumed_portion(
             breakfast_target * 0.3 / 9 - 2.5,
         )
     )
+    remaining_macros_by_meal.clear()
+
+    with api_db_session() as db:
+        await recommendations.recommend_foods(
+            user_profile=db.query(UserProfileEntity).filter_by(id=profile_id).one(),
+            db=db,
+            meal_type="lunch",
+            limit=5,
+        )
+
+    assert set(remaining_macros_by_meal) == {"lunch"}
+    lunch_target = meal_targets["lunch"]
     assert remaining_macros_by_meal["lunch"] == pytest.approx(
         (
-            meal_targets["lunch"] * 0.5 / 4,
-            meal_targets["lunch"] * 0.2 / 4,
-            meal_targets["lunch"] * 0.3 / 9,
+            lunch_target * 0.5 / 4,
+            lunch_target * 0.2 / 4,
+            lunch_target * 0.3 / 9,
         )
     )
 

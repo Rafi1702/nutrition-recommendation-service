@@ -9,11 +9,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from nutrition_recommendation.storage.db import Base
 
 if TYPE_CHECKING:
-    from nutrition_recommendation.storage.models import (
-        AccountEntity,
-        AllergensEntity,
-        ConsumeEntity,
-    )
+    from nutrition_recommendation.storage.models.account import AccountEntity
+    from nutrition_recommendation.storage.models.allergens import AllergensEntity
+    from nutrition_recommendation.storage.models.consume import ConsumeEntity
+
 
 class GenderEnum(enum.Enum):
     MALE = "male"
@@ -60,8 +59,12 @@ class UserProfileEntity(Base):
         default=ActivityLevel.SEDENTARY.value,
         server_default=ActivityLevel.SEDENTARY.value,
     )
-    account_id: Mapped[int] = mapped_column(Integer, ForeignKey("account.id"), nullable=False)
-    account: Mapped["AccountEntity"] = relationship("AccountEntity", back_populates="child")
+    account_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("account.id"), nullable=False
+    )
+    account: Mapped["AccountEntity"] = relationship(
+        "AccountEntity", back_populates="child"
+    )
     consumes: Mapped[list["ConsumeEntity"]] = relationship(
         "ConsumeEntity",
         back_populates="user",
@@ -150,19 +153,9 @@ class UserProfileEntity(Base):
 
         gender = self.gender.lower()
         if gender == GenderEnum.MALE.value:
-            bmr = (
-                88.362
-                + 13.397 * self.weight
-                + 4.799 * self.height
-                - 5.677 * age
-            )
+            bmr = 88.362 + 13.397 * self.weight + 4.799 * self.height - 5.677 * age
         elif gender == GenderEnum.FEMALE.value:
-            bmr = (
-                447.593
-                + 9.247 * self.weight
-                + 3.098 * self.height
-                - 4.330 * age
-            )
+            bmr = 447.593 + 9.247 * self.weight + 3.098 * self.height - 4.330 * age
         else:
             raise ValueError(f"Unsupported gender for BMR calculation: {self.gender}")
 

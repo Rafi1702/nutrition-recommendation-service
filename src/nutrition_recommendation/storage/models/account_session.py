@@ -7,7 +7,9 @@ from sqlalchemy import DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from nutrition_recommendation.storage.db import Base
-from nutrition_recommendation.storage.models import AccountEntity
+
+if TYPE_CHECKING:
+    from nutrition_recommendation.storage.models.account import AccountEntity
 
 class AccountSessionEntity(Base):
     __tablename__ = "account_session"

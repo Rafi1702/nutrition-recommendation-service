@@ -1,8 +1,13 @@
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .response import CursorPageDataDto, ResponseDto
+
+if TYPE_CHECKING:
+    from nutrition_recommendation.service.routes.rules.personalized_food_rules import (
+        FoodRecommendationScore,
+    )
 
 
 class FoodResponseDto(BaseModel):
@@ -45,17 +50,48 @@ class FoodListResponseDto(ResponseDto[FoodListDataDto]):
 
 
 class FoodRecommendationItemDto(BaseModel):
-    meal_type: Literal["breakfast", "lunch", "dinner"]
     food: FoodRecommendationFoodDto
     similarity_score: float
     food_group: str = ""
 
 
+def food_recommendation_item_from_score(
+    score: "FoodRecommendationScore",
+) -> FoodRecommendationItemDto:
+    return FoodRecommendationItemDto(
+        food=FoodRecommendationFoodDto.model_validate(score.food),
+        similarity_score=round(score.macro_similarity, 4),
+        food_group=score.food.food_group,
+    )
+
+
 class FoodRecommendationDataDto(BaseModel):
-    breakfast: list[FoodRecommendationItemDto]
-    lunch: list[FoodRecommendationItemDto]
-    dinner: list[FoodRecommendationItemDto]
+    main_dish: list[FoodRecommendationItemDto] = Field(default_factory=list)
+    animal_based_side_dish: list[FoodRecommendationItemDto] = Field(
+        default_factory=list
+    )
+    plant_based_side_dish: list[FoodRecommendationItemDto] = Field(default_factory=list)
+    fruit: list[FoodRecommendationItemDto] = Field(default_factory=list)
+    veggie: list[FoodRecommendationItemDto] = Field(default_factory=list)
 
 
 class FoodRecommendationResponseDto(ResponseDto[FoodRecommendationDataDto]):
     data: FoodRecommendationDataDto
+
+
+class AllocatedFoodPortionDto(BaseModel):
+    food: FoodRecommendationFoodDto
+    portion_g: float
+    allocated_macros: tuple[float, float, float]
+    similarity_score: float
+    food_group: str = ""
+
+
+class AllocatedFoodPortionsDataDto(BaseModel):
+    items: list[AllocatedFoodPortionDto] = Field(default_factory=list)
+
+
+class AllocatedFoodPortionsResponseDto(
+    ResponseDto[AllocatedFoodPortionsDataDto]
+):
+    data: AllocatedFoodPortionsDataDto

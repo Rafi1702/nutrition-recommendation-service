@@ -38,11 +38,13 @@ token = {
         "value": os.getenv("ACCESS_TOKEN"),
         "expires_in": access_token_expiry,
         "algorithm": "HS256",
-    }
+    },
 }
 
 
-def _create_token(account_id: int, username: str, token_type: str) -> tuple[str, datetime]:
+def _create_token(
+    account_id: int, username: str, token_type: str
+) -> tuple[str, datetime]:
     config = token[token_type]
     expires_at = datetime.now(timezone.utc) + config["expires_in"]
     payload = {
@@ -79,7 +81,6 @@ def _store_refresh_token(
     )
 
 
-
 @router.post("/sign_up", response_model=SignUpResponseDto)
 @async_error_handler
 async def signUp(
@@ -112,6 +113,7 @@ async def signUp(
             ),
         )
 
+
 @router.post("/refresh_token", response_model=AuthTokenResponseDto)
 @async_error_handler
 async def refresh_access_token(
@@ -136,7 +138,11 @@ async def refresh_access_token(
         account_id = payload.get("sub")
         username = payload.get("username")
 
-        if payload.get("token_type") != "refresh_token" or not account_id or not username:
+        if (
+            payload.get("token_type") != "refresh_token"
+            or not account_id
+            or not username
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid refresh token",
@@ -151,7 +157,7 @@ async def refresh_access_token(
 
         try:
             account_id = int(account_id)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Invalid refresh token",
@@ -211,6 +217,7 @@ async def refresh_access_token(
             detail="Invalid refresh token",
         )
 
+
 @router.post("/sign_in", response_model=AuthTokenResponseDto)
 @async_error_handler
 async def signIn(
@@ -223,7 +230,9 @@ async def signIn(
             .first()
         )
 
-        if not db_account or not pwd_context.verify(account.password, db_account.password):
+        if not db_account or not pwd_context.verify(
+            account.password, db_account.password
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid username or password",
@@ -271,5 +280,3 @@ async def signIn(
                 refresh_expires_at=refresh_expires_at.isoformat(),
             ),
         )
-
-    

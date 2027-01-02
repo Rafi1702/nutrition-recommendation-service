@@ -1,14 +1,7 @@
-from typing import TYPE_CHECKING
-
 from sqlalchemy import Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from nutrition_recommendation.storage.db import Base
-
-if TYPE_CHECKING:
-    from nutrition_recommendation.storage.models.allergens_keywords import (
-        AllergensKeywordsEntity,
-    )
 
 
 class AllergensEntity(Base):
@@ -20,3 +13,7 @@ class AllergensEntity(Base):
         back_populates="allergen",
         cascade="all, delete-orphan",
     )
+
+    @property
+    def normalized_name(self) -> str | None:
+        return self.name.strip().casefold() if isinstance(self.name, str) else None

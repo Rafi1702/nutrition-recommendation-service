@@ -15,10 +15,15 @@ from .consume import (
     ConsumeRequestDto,
 )
 from .food import (
+    AllocatedFoodPortionsDataDto,
+    AllocatedFoodPortionsResponseDto,
+    AllocatedFoodPortionDto,
     FoodListResponseDto,
+    FoodRecommendationFoodDto,
     FoodRecommendationItemDto,
     FoodRecommendationResponseDto,
     FoodResponseDto,
+    food_recommendation_item_from_score,
 )
 from .profile import (
     DailyTotalConsumptionResponseDto,
@@ -32,6 +37,9 @@ from .response import CursorPageDataDto, ResponseDto
 
 __all__ = [
     "CursorPageDataDto",
+    "AllocatedFoodPortionDto",
+    "AllocatedFoodPortionsDataDto",
+    "AllocatedFoodPortionsResponseDto",
     "AccountRequestDto",
     "AccountSummaryDto",
     "AuthTokenResponseDto",
@@ -47,9 +55,11 @@ __all__ = [
     "ConsumeLogsResponseDto",
     "ConsumeRequestDto",
     "FoodListResponseDto",
+    "FoodRecommendationFoodDto",
     "FoodRecommendationItemDto",
     "FoodRecommendationResponseDto",
     "FoodResponseDto",
+    "food_recommendation_item_from_score",
     "DailyTotalConsumptionResponseDto",
     "UserProfileCreatedResponseDto",
     "UserProfileCreateDto",

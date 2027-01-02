@@ -1,12 +1,7 @@
-from typing import TYPE_CHECKING
-
 from sqlalchemy import ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from nutrition_recommendation.storage.db import Base
-
-if TYPE_CHECKING:
-    from nutrition_recommendation.storage.models.allergens import AllergensEntity
 
 
 class AllergensKeywordsEntity(Base):
@@ -21,3 +16,9 @@ class AllergensKeywordsEntity(Base):
     )
     keyword: Mapped[str] = mapped_column(String(255), nullable=False)
     allergen: Mapped["AllergensEntity"] = relationship(back_populates="keywords")
+
+    @property
+    def normalized_keyword(self) -> str | None:
+        return (
+            self.keyword.strip().casefold() if isinstance(self.keyword, str) else None
+        )
